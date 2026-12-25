@@ -1,0 +1,68 @@
+{
+  "skills": {
+    "agents-md": {
+      "commit": "c6bfe453920f579a497019f3b03e8adbf182c32d",
+      "computedHash": "bdbf286bbd18b88533f295852e98aabf5577593b74c623a669d4f9985db7e226",
+      "skillPath": "skills/agents-md/SKILL.md",
+      "source": "getsentry/skills",
+      "sourceType": "github"
+    },
+    "ask": {
+      "commit": "bf2987b5052835afe50deb01862e7010f0cef7de",
+      "computedHash": "de0401512e6d5ead6736ae3e500e302db4a050381ff22b66af7d24541e574911",
+      "skillPath": "skills/ask/SKILL.md",
+      "source": "sudo-adduser-jordan/skills",
+      "sourceType": "github"
+    },
+    "comments": {
+      "commit": "bf2987b5052835afe50deb01862e7010f0cef7de",
+      "computedHash": "3f3b395b4faa3acc69ed526b482e99974b71376087b28bf1cef093e317b9db13",
+      "skillPath": "skills/comments/SKILL.md",
+      "source": "sudo-adduser-jordan/skills",
+      "sourceType": "github"
+    },
+    "commits": {
+      "commit": "bf2987b5052835afe50deb01862e7010f0cef7de",
+      "computedHash": "818a0db12fce2b7b821befaa62094606ba8c62a6cedd9f26ab387ae667e4a860",
+      "skillPath": "skills/commits/SKILL.md",
+      "source": "sudo-adduser-jordan/skills",
+      "sourceType": "github"
+    },
+    "dockerfile": {
+      "commit": "a1d053a8d2f2d578649bfa17ee0e5e1a9a6cb086",
+      "computedHash": "2aebf98c3c5bdcad8ed6fae35ac7fe2b9202969173b9ada057dea1756ffa855a",
+      "skillPath": "skills/tooling/dockerfile/SKILL.md",
+      "source": "petr-korobeinikov/skills",
+      "sourceType": "github"
+    },
+    "modern-web-guidance": {
+      "commit": "f86bda736bdb4cf7391e097b74adb0c2c8b700d0",
+      "computedHash": "cea4e1fd92b904de76fde0c8509b57ee371872d132aedcf67ba343579371d5f9",
+      "skillPath": "skills/modern-web-guidance/SKILL.md",
+      "source": "GoogleChrome/modern-web-guidance",
+      "sourceType": "github"
+    },
+    "taskfile": {
+      "commit": "0014c3be5ab8c0b9fed9f96823b3019d0bda1bd0",
+      "computedHash": "4e2c6335c7c2a7acd9b24d82b2a365dcbcb1aba412573e2e5ecb4803a93bd8f5",
+      "skillPath": "skills/taskfile/SKILL.md",
+      "source": "aaronflorey/agent-skills",
+      "sourceType": "github"
+    },
+    "tasks": {
+      "commit": "bf2987b5052835afe50deb01862e7010f0cef7de",
+      "computedHash": "b5eb2b9b5bf08b7aaa53cfe4dce4a83838edb240ce4bda4c77bf511009d65a69",
+      "skillPath": "skills/tasks/SKILL.md",
+      "source": "sudo-adduser-jordan/skills",
+      "sourceType": "github"
+    },
+    "tools": {
+      "commit": "bf2987b5052835afe50deb01862e7010f0cef7de",
+      "computedHash": "3b6e1a3e795e5887802e45ed1a0a3b89b63ca5e2764e6f982f83fe076ad44f94",
+      "skillPath": "skills/tools/SKILL.md",
+      "source": "sudo-adduser-jordan/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
