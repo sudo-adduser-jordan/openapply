@@ -121,8 +121,7 @@ function ManifestContent({
 
             <main className='mx-auto w-full max-w-7xl px-6 py-12 md:py-16'>
                 <header className='mb-14'>
-                    <h1 className='text-3xl font-semibold tracking-tight md:text-4xl'>Data Manifest</h1>
-                    <p className='mt-2 text-sm text-[var(--ink-soft)]'>
+                    <p className='text-sm text-[var(--ink-soft)]'>
                         Dataset overview of all job listings. Generated{' '}
                         <time dateTime={manifest.generated_at}>{formatDate(manifest.generated_at)}</time>
                     </p>
