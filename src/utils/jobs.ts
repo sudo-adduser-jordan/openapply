@@ -1,4 +1,5 @@
 import type { JobMarker } from '@/types'
+import { matchesLocationFilter } from '@/utils/job-filters'
 
 export interface JobFilters {
     company?: string
@@ -35,7 +36,7 @@ export function filterJobs(jobs: JobMarker[], filters: JobFilters = {}): { jobs:
         const query = search.toLowerCase()
         filtered = filtered.filter((job) => job.title.toLowerCase().includes(query))
     }
-    if (location) filtered = filtered.filter((job) => job.location === location)
+    if (location) filtered = filtered.filter((job) => matchesLocationFilter(job, location))
     if (isRemote !== undefined) {
         filtered = filtered.filter((job) => job.is_remote === isRemote || (isRemote && job.location === 'Remote'))
     }

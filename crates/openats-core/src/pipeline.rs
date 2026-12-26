@@ -42,6 +42,8 @@ pub struct PipelineProgress {
     pub done: bool,
     #[serde(default)]
     pub paused: bool,
+    #[serde(default)]
+    pub job_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

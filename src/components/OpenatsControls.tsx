@@ -2,17 +2,25 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import {
     cancelOpenatsCollection,
-    collectAll,
-    collectCompany,
-    pauseOpenatsCollection,
-    resumeOpenatsCollection,
     dumpOpenats,
+    enqueueCollection,
     getOpenatsStatus,
     loadOpenatsDatabase,
+    pauseOpenatsCollection,
+    removeQueuedCollection,
+    resumeOpenatsCollection,
     validateJobs,
     verifyDiscoverySources,
 } from '@/lib/backend'
-import type { OpenatsPipelineSummary, OpenatsProgress, OpenatsStatus, SqliteTableRow } from '@/types'
+import { useOpenatsProgress } from '@/hooks/useOpenatsProgress'
+import { useOpenatsQueue } from '@/hooks/useOpenatsQueue'
+import type {
+    OpenatsProgress,
+    OpenatsQueueJob,
+    OpenatsStatus,
+    SqliteTableRow,
+    WatchlistCategory,
+} from '@/types'
 import { CollectionProgress } from './CollectionProgress'
 
 function errorMessage(error: unknown): string {
@@ -30,22 +38,39 @@ interface CompanyOption {
     detail: string
 }
 
+interface WatchlistOption {
+    key: string
+    id: string
+    label: string
+    detail: string
+    search: string
+}
+
 const MAX_SUGGESTIONS = 12
 
 export function OpenatsControls({
     onDataChanged,
     companies = [],
-}: { onDataChanged?: () => void; companies?: SqliteTableRow[] } = {}) {
+    watchlists = [],
+}: {
+    onDataChanged?: () => void
+    companies?: SqliteTableRow[]
+    watchlists?: WatchlistCategory[]
+} = {}) {
     const [status, setStatus] = useState<OpenatsStatus | null>(null)
-    const [progress, setProgress] = useState<OpenatsProgress | null>(null)
-    const [summary, setSummary] = useState<OpenatsPipelineSummary | null>(null)
+    const progress = useOpenatsProgress()
+    const { queue, applySnapshot } = useOpenatsQueue()
     const [companyQuery, setCompanyQuery] = useState('')
     const [selectedCompany, setSelectedCompany] = useState<CompanyOption | null>(null)
     const [companyListOpen, setCompanyListOpen] = useState(false)
     const [activeCompanyIndex, setActiveCompanyIndex] = useState(-1)
+    const [watchlistQuery, setWatchlistQuery] = useState('')
+    const [selectedWatchlist, setSelectedWatchlist] = useState<WatchlistOption | null>(null)
+    const [watchlistListOpen, setWatchlistListOpen] = useState(false)
+    const [activeWatchlistIndex, setActiveWatchlistIndex] = useState(-1)
     const [message, setMessage] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
-    const [collecting, setCollecting] = useState(false)
+    const [adding, setAdding] = useState(false)
     const [controlBusy, setControlBusy] = useState(false)
 
     const companyDirectory = useMemo(() => {
@@ -137,6 +162,90 @@ export function OpenatsControls({
         }
     }
 
+    const watchlistDirectory = useMemo(() => {
+        const options: WatchlistOption[] = []
+        const seen = new Set<string>()
+        for (const category of watchlists) {
+            const id = (category.id ?? '').trim()
+            const label = (category.name ?? '').trim() || id
+            if (!id || !label) continue
+            const key = `${id.toLowerCase()}\u0000${label.toLowerCase()}`
+            if (seen.has(key)) continue
+            seen.add(key)
+            const companyCount = Array.isArray(category.companies) ? category.companies.length : category.totalJobs ?? 0
+            options.push({
+                key: `${key}\u0000${category.source ?? ''}`,
+                id,
+                label,
+                detail: `${companyCount.toLocaleString()} companies`,
+                search: [id, label, category.description, category.source].filter(Boolean).join(' ').toLowerCase(),
+            })
+        }
+        return options.sort((a, b) => a.label.localeCompare(b.label))
+    }, [watchlists])
+
+    const watchlistSuggestions = useMemo(() => {
+        const query = watchlistQuery.trim().toLowerCase()
+        if (!query || selectedWatchlist) return []
+        const prefixMatches: WatchlistOption[] = []
+        const otherMatches: WatchlistOption[] = []
+        for (const option of watchlistDirectory) {
+            const startsWith = option.label.toLowerCase().startsWith(query) || option.id.toLowerCase().startsWith(query)
+            const includes = !startsWith && option.search.includes(query)
+            if (!startsWith && !includes) continue
+            if (startsWith) {
+                prefixMatches.push(option)
+                if (prefixMatches.length >= MAX_SUGGESTIONS) break
+            } else {
+                otherMatches.push(option)
+            }
+        }
+        return [...prefixMatches, ...otherMatches].slice(0, MAX_SUGGESTIONS)
+    }, [watchlistDirectory, watchlistQuery, selectedWatchlist])
+
+    const showWatchlistList =
+        watchlistListOpen && !selectedWatchlist && watchlistQuery.trim().length > 0 && watchlistDirectory.length > 0
+
+    function handleWatchlistInput(value: string) {
+        setWatchlistQuery(value)
+        setSelectedWatchlist(null)
+        setActiveWatchlistIndex(-1)
+        setWatchlistListOpen(value.trim().length > 0)
+    }
+
+    function selectWatchlist(option: WatchlistOption) {
+        setWatchlistQuery(option.label)
+        setSelectedWatchlist(option)
+        setWatchlistListOpen(false)
+        setActiveWatchlistIndex(-1)
+    }
+
+    function handleWatchlistKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+        if (event.key === 'ArrowDown') {
+            if (!showWatchlistList) {
+                setWatchlistListOpen(true)
+                return
+            }
+            event.preventDefault()
+            if (watchlistSuggestions.length === 0) return
+            setActiveWatchlistIndex((index) => (index + 1) % watchlistSuggestions.length)
+        } else if (event.key === 'ArrowUp') {
+            if (!showWatchlistList || watchlistSuggestions.length === 0) return
+            event.preventDefault()
+            setActiveWatchlistIndex((index) =>
+                index <= 0 ? watchlistSuggestions.length - 1 : index - 1,
+            )
+        } else if (event.key === 'Enter') {
+            if (!showWatchlistList || watchlistSuggestions.length === 0) return
+            event.preventDefault()
+            const index = activeWatchlistIndex >= 0 ? activeWatchlistIndex : 0
+            selectWatchlist(watchlistSuggestions[index])
+        } else if (event.key === 'Escape') {
+            setWatchlistListOpen(false)
+            setActiveWatchlistIndex(-1)
+        }
+    }
+
     const refresh = useCallback(async () => {
         try {
             setStatus(await getOpenatsStatus())
@@ -152,9 +261,7 @@ export function OpenatsControls({
         let statusTimer: ReturnType<typeof setTimeout> | null = null
         listen<OpenatsProgress>('openats-progress', (event) => {
             if (cancelled) return
-            const payload = event.payload
-            setProgress(payload)
-            if (payload.done) {
+            if (event.payload.done) {
                 void refresh()
                 return
             }
@@ -177,8 +284,24 @@ export function OpenatsControls({
         }
     }, [refresh])
 
-    const collectionActive = collecting || Boolean(progress && !progress.done)
+    const activeJob = queue?.active ?? null
+    const collectionActive = Boolean(activeJob) || Boolean(progress && !progress.done)
     const paused = Boolean(progress?.paused) && !progress?.done
+    const activeProgress =
+        activeJob && progress?.job_id != null && progress.job_id !== activeJob.id ? null : progress
+
+    const queuedJobs = useMemo(() => {
+        const items: OpenatsQueueJob[] = []
+        if (queue?.active) items.push(queue.active)
+        if (queue?.pending) items.push(...queue.pending)
+        return items
+    }, [queue])
+    const queuedKeys = useMemo(() => new Set(queuedJobs.map((job) => job.key)), [queuedJobs])
+    const allQueued = queuedKeys.has('all')
+    const companyKey = selectedCompany ? `company:${selectedCompany.value.toLowerCase()}` : null
+    const companyQueued = companyKey ? queuedKeys.has(companyKey) : false
+    const watchlistKey = selectedWatchlist ? `watchlist:${selectedWatchlist.id.toLowerCase()}` : null
+    const watchlistQueued = watchlistKey ? queuedKeys.has(watchlistKey) : false
 
     async function togglePause() {
         setControlBusy(true)
@@ -206,17 +329,46 @@ export function OpenatsControls({
         }
     }
 
-    async function runAction(action: () => Promise<unknown>, label: string, isCollection = false) {
+    async function addToQueue(kind: 'all' | 'company' | 'watchlist', targets: string[] = []) {
+        setAdding(true)
+        setMessage(null)
+        try {
+            const snapshot = await enqueueCollection(kind, targets, { concurrent: false })
+            applySnapshot(snapshot)
+            if (kind === 'company') {
+                setCompanyQuery('')
+                setSelectedCompany(null)
+                setCompanyListOpen(false)
+                setActiveCompanyIndex(-1)
+            } else if (kind === 'watchlist') {
+                setWatchlistQuery('')
+                setSelectedWatchlist(null)
+                setWatchlistListOpen(false)
+                setActiveWatchlistIndex(-1)
+            }
+        } catch (error) {
+            setMessage(errorMessage(error))
+        } finally {
+            setAdding(false)
+        }
+    }
+
+    async function removeQueued(id: number) {
+        setMessage(null)
+        try {
+            const snapshot = await removeQueuedCollection(id)
+            applySnapshot(snapshot)
+        } catch (error) {
+            setMessage(errorMessage(error))
+        }
+    }
+
+    async function runAction(action: () => Promise<unknown>, label: string) {
         setBusy(true)
         setMessage(null)
-        if (isCollection) {
-            setCollecting(true)
-            setProgress(null)
-        }
         try {
             const result = await action()
             if (result && typeof result === 'object' && 'total_companies' in result) {
-                setSummary(result as OpenatsPipelineSummary)
                 onDataChanged?.()
             } else {
                 setMessage(`${label} complete`)
@@ -226,7 +378,6 @@ export function OpenatsControls({
             setMessage(errorMessage(error))
         } finally {
             setBusy(false)
-            if (isCollection) setCollecting(false)
         }
     }
 
@@ -267,17 +418,12 @@ export function OpenatsControls({
             <div className='flex flex-wrap items-center gap-2'>
                 <button
                     type='button'
-                    disabled={busy || collectionActive}
-                    onClick={() =>
-                        runAction(
-                            () => collectAll({ concurrent: false, includeDescriptions: true }),
-                            'Start data collection',
-                            true,
-                        )
-                    }
+                    disabled={allQueued || adding}
+                    title={allQueued ? 'All companies are already queued or running' : undefined}
+                    onClick={() => addToQueue('all')}
                     className='rounded-md bg-[var(--ink)] px-3 py-1.5 text-xs font-semibold text-[var(--bg)] disabled:opacity-50'
                 >
-                    Start data collection
+                    Add all companies
                 </button>
                 <div className='relative'>
                     <input
@@ -342,22 +488,90 @@ export function OpenatsControls({
                 </div>
                 <button
                     type='button'
-                    disabled={busy || collectionActive || !selectedCompany}
+                    disabled={!selectedCompany || companyQueued || adding}
+                    title={companyQueued ? 'Company is already queued or running' : undefined}
                     onClick={() => {
                         if (!selectedCompany) return
-                        runAction(
-                            () => collectCompany([selectedCompany.value], { concurrent: false }),
-                            'Collect company',
-                            true,
-                        )
+                        addToQueue('company', [selectedCompany.value])
                     }}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
-                    Collect company
+                    Add company
+                </button>
+                <div className='relative'>
+                    <input
+                        value={watchlistQuery}
+                        onChange={(event) => handleWatchlistInput(event.target.value)}
+                        onKeyDown={handleWatchlistKeyDown}
+                        onFocus={() => {
+                            if (!selectedWatchlist && watchlistQuery.trim()) setWatchlistListOpen(true)
+                        }}
+                        onBlur={() => {
+                            setWatchlistListOpen(false)
+                            setActiveWatchlistIndex(-1)
+                        }}
+                        role='combobox'
+                        aria-label='Watchlist'
+                        aria-autocomplete='list'
+                        aria-expanded={showWatchlistList}
+                        aria-controls='watchlist-suggestions'
+                        aria-activedescendant={
+                            showWatchlistList && activeWatchlistIndex >= 0
+                                ? `watchlist-suggestion-${activeWatchlistIndex}`
+                                : undefined
+                        }
+                        autoComplete='off'
+                        spellCheck={false}
+                        placeholder='search watchlists'
+                        className='rounded-md border border-[var(--line-strong)] bg-transparent px-2.5 py-1.5 text-xs'
+                    />
+                    {showWatchlistList && (
+                        <ul
+                            id='watchlist-suggestions'
+                            role='listbox'
+                            className='absolute left-0 top-full z-50 mt-1 max-h-64 w-72 max-w-[80vw] overflow-y-auto rounded-md border border-[var(--line-strong)] bg-[var(--paper)] p-1 shadow-lg'
+                        >
+                            {watchlistSuggestions.length === 0 ? (
+                                <li className='px-2.5 py-1.5 text-xs text-[var(--ink-mute)]'>No matching watchlists</li>
+                            ) : (
+                                watchlistSuggestions.map((option, index) => (
+                                    <li
+                                        key={option.key}
+                                        id={`watchlist-suggestion-${index}`}
+                                        role='option'
+                                        aria-selected={index === activeWatchlistIndex}
+                                        onMouseDown={(event) => event.preventDefault()}
+                                        onMouseEnter={() => setActiveWatchlistIndex(index)}
+                                        onClick={() => selectWatchlist(option)}
+                                        className={`cursor-pointer rounded px-2.5 py-1.5 text-xs ${
+                                            index === activeWatchlistIndex
+                                                ? 'bg-[var(--paper-3)] text-[var(--ink)]'
+                                                : 'text-[var(--ink-soft)] hover:bg-[var(--paper-3)] hover:text-[var(--ink)]'
+                                        }`}
+                                    >
+                                        <span className='block font-medium'>{option.label}</span>
+                                        <span className='block text-[11px] text-[var(--ink-mute)]'>{option.detail}</span>
+                                    </li>
+                                ))
+                            )}
+                        </ul>
+                    )}
+                </div>
+                <button
+                    type='button'
+                    disabled={!selectedWatchlist || watchlistQueued || adding}
+                    title={watchlistQueued ? 'Watchlist is already queued or running' : undefined}
+                    onClick={() => {
+                        if (!selectedWatchlist) return
+                        addToQueue('watchlist', [selectedWatchlist.id])
+                    }}
+                    className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
+                >
+                    Add watchlist
                 </button>
                 <button
                     type='button'
-                    disabled={busy || collectionActive}
+                    disabled={busy}
                     onClick={() => runAction(() => verifyDiscoverySources(true, false), 'Verify')}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
@@ -365,7 +579,7 @@ export function OpenatsControls({
                 </button>
                 <button
                     type='button'
-                    disabled={busy || collectionActive}
+                    disabled={busy}
                     onClick={() => runAction(() => validateJobs(16, true), 'Validate jobs')}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
@@ -373,7 +587,7 @@ export function OpenatsControls({
                 </button>
                 <button
                     type='button'
-                    disabled={busy || collectionActive}
+                    disabled={busy}
                     onClick={() => runAction(() => dumpOpenats('recent'), 'Dump recent')}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
@@ -381,7 +595,7 @@ export function OpenatsControls({
                 </button>
                 <button
                     type='button'
-                    disabled={busy || collectionActive}
+                    disabled={busy}
                     onClick={() => runAction(loadOpenatsDatabase, 'Load seed data')}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
@@ -389,13 +603,61 @@ export function OpenatsControls({
                 </button>
             </div>
 
-            {collectionActive && (
-                <CollectionProgress progress={progress} active={collectionActive} className='mt-4' />
+            {collectionActive && !activeJob && (
+                <CollectionProgress progress={activeProgress} active={collectionActive} className='mt-4' />
             )}
-            {summary && (
+            {queue && (queue.active || queue.pending.length > 0) && (
+                <div className='mt-4 rounded-lg border border-[var(--line)] bg-[var(--paper-2)] p-4'>
+                    <div className='flex flex-wrap items-center justify-between gap-2'>
+                        <h3 className='text-sm font-medium text-[var(--ink)]'>Collection queue</h3>
+                        <span className='text-xs text-[var(--ink-mute)]'>
+                            {queue.pending.length} queued
+                        </span>
+                    </div>
+                    {activeJob && (
+                        <div className='mt-3'>
+                            <p className='text-xs text-[var(--ink-soft)]'>
+                                <span className='mr-2 font-medium text-[var(--brand)]'>Running</span>
+                                {activeJob.label}
+                            </p>
+                            <CollectionProgress
+                                progress={activeProgress}
+                                active={collectionActive}
+                                className='mt-2'
+                            />
+                        </div>
+                    )}
+                    {queue.pending.length > 0 && (
+                        <ul className='mt-3 space-y-1.5' aria-label='Queued collection jobs'>
+                            {queue.pending.map((job) => (
+                                <li
+                                    key={job.id}
+                                    className='flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-xs'
+                                >
+                                    <span className='text-[var(--ink-soft)]'>
+                                        <span className='mr-2 font-medium text-[var(--ink-mute)]'>Queued</span>
+                                        {job.label}
+                                    </span>
+                                    <button
+                                        type='button'
+                                        onClick={() => removeQueued(job.id)}
+                                        aria-label={`Remove ${job.label}`}
+                                        className='rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50'
+                                    >
+                                        Remove
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+            )}
+            {queue?.last_finished && (
                 <p className='mt-2 text-xs text-[var(--ink-soft)]'>
-                    Last run: {summary.jobs_persisted} persisted · {summary.failures} failures · {summary.duration_ms}ms
-                    {summary.cancelled ? ' · cancelled' : ''}
+                    Last run: {queue.last_finished.label} · {queue.last_finished.status}
+                    {queue.last_finished.summary &&
+                        ` · ${queue.last_finished.summary.jobs_persisted} persisted · ${queue.last_finished.summary.failures} failures · ${queue.last_finished.summary.duration_ms}ms`}
+                    {queue.last_finished.error && ` · ${queue.last_finished.error}`}
                 </p>
             )}
             {message && <p className='mt-2 text-xs text-[var(--ink-soft)]'>{message}</p>}

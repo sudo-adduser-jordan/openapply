@@ -12,7 +12,7 @@ import { JobItemRow } from './JobItemRow'
 import { useSavedCompanies } from '@/hooks/use-saved-companies'
 import type { JobMarker } from '@/types'
 import { ExperienceLevel } from '@/types'
-import { isRemoteJob } from '@/utils/job-filters'
+import { isRemoteJob, matchesLocationFilter } from '@/utils/job-filters'
 import { matchesExperienceLevel } from '@/utils/job-filters'
 import { EmptyStateNoResults } from './EmptyStateNoResults'
 import { useSyncedSearchParam } from '@/hooks/use-synced-search-param'
@@ -303,7 +303,9 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
             filtered = filtered.filter((job) => !extra.excludeCompanies.includes(job.company))
         }
         if (extra.locations.length > 0) {
-            filtered = filtered.filter((job) => extra.locations.includes(job.location))
+            filtered = filtered.filter((job) =>
+                extra.locations.some((location) => matchesLocationFilter(job, location)),
+            )
         }
         if (extra.remoteOnly) {
             filtered = filtered.filter((job) => isRemoteJob(job))

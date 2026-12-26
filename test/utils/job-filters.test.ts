@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isRemoteJob, matchesExperienceLevel } from '@/utils/job-filters'
+import { isRemoteJob, matchesExperienceLevel, matchesLocationFilter } from '@/utils/job-filters'
 import { EMPTY_FILTERS, countActiveFilters } from '@/components/FilterDialog'
 import type { JobMarker } from '@/types'
 
@@ -110,5 +110,24 @@ describe('countActiveFilters', () => {
             minSalary: 100000,
         }
         expect(countActiveFilters(filters)).toBe(3)
+    })
+})
+
+
+describe('matchesLocationFilter', () => {
+    it('matches US locations with state suffixes and country codes', () => {
+        expect(matchesLocationFilter({ location: 'Newark, NJ, us' }, 'United States')).toBe(true)
+        expect(matchesLocationFilter({ location: 'United States' }, 'United States')).toBe(true)
+        expect(matchesLocationFilter({ location: 'Remote', country_iso: 'US' }, 'United States')).toBe(true)
+    })
+
+    it('does not match non-US locations for the US filter', () => {
+        expect(matchesLocationFilter({ location: 'London, England, gb' }, 'United States')).toBe(false)
+        expect(matchesLocationFilter({ location: 'Toronto, ON, ca' }, 'United States')).toBe(false)
+    })
+
+    it('matches exact locations and clears on empty selection', () => {
+        expect(matchesLocationFilter({ location: 'Berlin' }, 'Berlin')).toBe(true)
+        expect(matchesLocationFilter({ location: 'Berlin' }, '')).toBe(true)
     })
 })

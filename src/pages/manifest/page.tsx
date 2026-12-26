@@ -140,7 +140,13 @@ function ManifestContent({
                     </p>
                 </header>
 
-                {!IS_STATIC_PARQUET && <OpenatsControls onDataChanged={refreshData} companies={companies} />}
+                {!IS_STATIC_PARQUET && (
+                    <OpenatsControls
+                        onDataChanged={refreshData}
+                        companies={companies}
+                        watchlists={watchlistCategories}
+                    />
+                )}
 
                 {IS_STATIC_PARQUET && (
                     <div className='mb-6 flex items-center gap-2'>

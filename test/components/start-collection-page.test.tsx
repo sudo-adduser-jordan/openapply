@@ -11,7 +11,10 @@ const backend = vi.hoisted(() => ({
     loadCompanies: vi.fn(),
     loadAts: vi.fn(),
     collectAll: vi.fn(),
+    enqueueCollection: vi.fn(),
+    getOpenatsQueue: vi.fn(),
     getOpenatsProgress: vi.fn(),
+    removeQueuedCollection: vi.fn(),
     pauseOpenatsCollection: vi.fn(),
     resumeOpenatsCollection: vi.fn(),
     cancelOpenatsCollection: vi.fn(),
@@ -88,6 +91,7 @@ beforeEach(() => {
     backend.loadAts.mockResolvedValue([])
     backend.collectAll.mockResolvedValue(summary)
     backend.getOpenatsProgress.mockResolvedValue(null)
+    backend.getOpenatsQueue.mockResolvedValue({ revision: 0, active: null, pending: [], last_finished: null })
     backend.pauseOpenatsCollection.mockResolvedValue(true)
     backend.resumeOpenatsCollection.mockResolvedValue(true)
     backend.cancelOpenatsCollection.mockResolvedValue(true)

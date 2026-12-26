@@ -8,7 +8,7 @@ import { SelectList } from './SelectList'
 import { SearchField } from './SearchField'
 import { ExperienceLevel } from '@/types'
 import { XIcon } from './icons'
-import { isRemoteJob } from '@/utils/job-filters'
+import { isRemoteJob, matchesLocationFilter } from '@/utils/job-filters'
 import { matchesExperienceLevel } from '@/utils/job-filters'
 import { getSalaryValue } from '@/utils/format'
 
@@ -41,7 +41,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 function matchesFilters(job: JobMarker, f: FilterState): boolean {
     if (f.companies.length > 0 && !f.companies.includes(job.company)) return false
     if (f.excludeCompanies?.length > 0 && f.excludeCompanies.includes(job.company)) return false
-    if (f.locations.length > 0 && !f.locations.includes(job.location)) return false
+    if (f.locations.length > 0 && !f.locations.some((location) => matchesLocationFilter(job, location))) return false
     if (f.searchText.trim()) {
         const terms = f.searchText.toLowerCase().split(/\s+/).filter(Boolean)
         const title = job.title.toLowerCase()

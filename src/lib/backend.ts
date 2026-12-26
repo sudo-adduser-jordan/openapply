@@ -4,6 +4,7 @@ import type {
     OpenatsDumpSummary,
     OpenatsPipelineSummary,
     OpenatsProgress,
+    OpenatsQueueSnapshot,
     OpenatsStatus,
     OpenatsValidationSummary,
     OpenatsVerifySummary,
@@ -87,6 +88,26 @@ export async function pauseOpenatsCollection(): Promise<boolean> {
 
 export async function resumeOpenatsCollection(): Promise<boolean> {
     return invoke<boolean>('openats_resume')
+}
+
+export async function enqueueCollection(
+    kind: 'all' | 'company' | 'ats' | 'watchlist',
+    targets: string[] = [],
+    options: { skip?: string[]; concurrent?: boolean; includeDescriptions?: boolean } = {},
+): Promise<OpenatsQueueSnapshot> {
+    return invoke<OpenatsQueueSnapshot>('openats_enqueue_collection', {
+        kind,
+        targets,
+        ...options,
+    })
+}
+
+export async function getOpenatsQueue(): Promise<OpenatsQueueSnapshot> {
+    return invoke<OpenatsQueueSnapshot>('openats_queue')
+}
+
+export async function removeQueuedCollection(id: number): Promise<OpenatsQueueSnapshot> {
+    return invoke<OpenatsQueueSnapshot>('openats_remove_queued', { id })
 }
 
 export async function cancelOpenatsCollection(): Promise<boolean> {

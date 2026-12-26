@@ -1,5 +1,22 @@
 import type { ExperienceLevel } from '@/types'
 
+export function matchesLocationFilter(
+    job: { location?: string | null; country_iso?: string | null },
+    selectedLocation: string,
+): boolean {
+    const selected = selectedLocation.trim()
+    if (!selected) return true
+    const location = (job.location ?? '').trim()
+    if (location === selected) return true
+    if (selected.toLowerCase() === 'united states') {
+        const lower = location.toLowerCase()
+        if (/\bunited states\b/.test(lower)) return true
+        if (/,\s*us$/.test(lower)) return true
+        if ((job.country_iso ?? '').trim().toUpperCase() === 'US') return true
+    }
+    return false
+}
+
 export function isRemoteJob(job: { is_remote?: boolean | null; location?: string | null }): boolean {
     if (job.is_remote === true) return true
     if (job.is_remote === false) return false

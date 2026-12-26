@@ -26,6 +26,16 @@ const jobs: JobMarker[] = [
         posted_at: '2026-12-24T12:00:00Z',
         ats_type: 'lever',
     },
+    {
+        url: 'https://example.test/jobs/analyst',
+        title: 'Analyst',
+        location: 'Newark, NJ, us',
+        company: 'Initech',
+        ats_id: 'initech-1',
+        id: 'initech-1',
+        posted_at: '2026-12-24T12:00:00Z',
+        ats_type: 'smartrecruiters',
+    },
 ]
 
 describe('AllJobsList', () => {
@@ -48,6 +58,7 @@ describe('AllJobsList', () => {
         )
 
         expect(screen.getByText('Engineer')).toBeInTheDocument()
+        expect(screen.getByText('Analyst')).toBeInTheDocument()
         expect(screen.queryByText('Designer')).not.toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Remove 📍 United States filter' })).toBeInTheDocument()
         expect(locationChanges).toBe(2)

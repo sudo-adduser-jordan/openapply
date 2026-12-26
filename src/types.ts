@@ -169,6 +169,7 @@ export interface OpenatsProgress {
     error?: string | null
     done?: boolean
     paused?: boolean
+    job_id?: number | null
 }
 
 export interface OpenatsPipelineSummary {
@@ -178,6 +179,34 @@ export interface OpenatsPipelineSummary {
     failures: number
     cancelled: boolean
     duration_ms: number
+}
+
+export interface OpenatsQueueJob {
+    id: number
+    key: string
+    kind: string
+    targets: string[]
+    label: string
+}
+
+export interface OpenatsActiveQueueJob extends OpenatsQueueJob {
+    paused: boolean
+}
+
+export interface OpenatsFinishedQueueJob {
+    id: number
+    key: string
+    label: string
+    status: string
+    summary?: OpenatsPipelineSummary | null
+    error?: string | null
+}
+
+export interface OpenatsQueueSnapshot {
+    revision: number
+    active: OpenatsActiveQueueJob | null
+    pending: OpenatsQueueJob[]
+    last_finished: OpenatsFinishedQueueJob | null
 }
 
 export interface OpenatsDumpSummary {
