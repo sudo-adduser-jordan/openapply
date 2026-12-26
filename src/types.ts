@@ -149,7 +149,7 @@ export interface OpenatsAtsStatus {
 export interface OpenatsStatus {
     preview: {
         companyCount: number
-        atsCount: number
+        atsCount?: number
         jobCount: number
         recentJobCount: number
         parquetDir: string

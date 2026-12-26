@@ -73,7 +73,7 @@ export function OpenatsControls() {
                     <h2 className='text-lg font-semibold'>Local collection</h2>
                     <p className='text-xs text-[var(--muted)]'>
                         {status
-                            ? `${status.preview.companyCount.toLocaleString()} companies · ${status.preview.atsCount.toLocaleString()} ats · ${status.preview.jobCount.toLocaleString()} jobs · ${status.preview.watchlists.length} watchlists`
+                            ? `${status.preview.companyCount.toLocaleString()} companies · ${(status.preview.atsCount ?? 0).toLocaleString()} ats · ${status.preview.jobCount.toLocaleString()} jobs · ${status.preview.watchlists.length} watchlists`
                             : 'Loading local openats status…'}
                     </p>
                 </div>
