@@ -106,7 +106,7 @@ export function CollectionStatusBar() {
                         <div key={item.key} role='group' aria-label={`Collection ${item.label}`}>
                             <div className='flex items-center gap-x-2 text-[11px] text-[var(--ink-mute)]'>
                                 <span
-                                    className='w-[5.5rem] min-w-0 shrink-0 truncate font-medium text-[var(--ink)]'
+                                    className='min-w-0 shrink-0 truncate font-medium text-[var(--ink)]'
                                     title={item.label}
                                 >
                                     {item.label}
@@ -122,7 +122,7 @@ export function CollectionStatusBar() {
                                     {paused ? 'Resume' : 'Pause'}
                                 </button>
                                 <span aria-hidden='true'>·</span>
-                                <span className='w-[6rem] shrink-0 font-medium text-[var(--ink-soft)]'>
+                                <span className='shrink-0 font-medium text-[var(--ink-soft)]'>
                                     {paused ? 'Collection paused' : 'Collecting jobs…'}
                                 </span>
                                 <span className='ml-auto text-right tabular-nums'>
