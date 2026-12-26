@@ -23,6 +23,7 @@ const MAX_DATASET_BYTES: usize = 128 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Dataset {
     Jobs,
+    Companies,
     Watchlist500,
     Watchlist1000,
     Watchlist2000,
@@ -32,6 +33,7 @@ impl Dataset {
     fn key(self) -> &'static str {
         match self {
             Dataset::Jobs => "jobs_recent",
+            Dataset::Companies => "companies",
             Dataset::Watchlist500 => "watchlist_500",
             Dataset::Watchlist1000 => "watchlist_1000",
             Dataset::Watchlist2000 => "watchlist_2000",
@@ -41,6 +43,7 @@ impl Dataset {
     fn url(self) -> String {
         let path = match self {
             Dataset::Jobs => "jobs_recent.parquet",
+            Dataset::Companies => "companies.parquet",
             Dataset::Watchlist500 => "watchlists/500.parquet",
             Dataset::Watchlist1000 => "watchlists/1000.parquet",
             Dataset::Watchlist2000 => "watchlists/2000.parquet",
@@ -209,6 +212,22 @@ where
     }
 }
 
+pub fn cache_parquet_path(cache_dir: &Path, key: &str) -> PathBuf {
+    CachePaths::new(cache_dir, key).data
+}
+
+pub fn write_parquet_cache(cache_dir: &Path, key: &str, bytes: &[u8]) -> Result<PathBuf, AppError> {
+    let paths = CachePaths::new(cache_dir, key);
+    let now = now_unix();
+    std::fs::create_dir_all(&paths.dir)?;
+    std::fs::write(&paths.data, bytes)?;
+    std::fs::write(
+        &paths.meta,
+        serde_json::to_vec(&CacheMeta { fetched_at: now })?,
+    )?;
+    Ok(paths.data)
+}
+
 async fn load_dataset_bytes(dataset: Dataset, cache_dir: &Path) -> Result<Vec<u8>, AppError> {
     let lock = lock_for(dataset);
     let _guard = lock.lock().await;
@@ -230,6 +249,25 @@ fn require_cache_dir(cache_dir: &Path) -> Result<&Path, AppError> {
 pub async fn load_jobs(cache_dir: &Path) -> Result<Vec<JobMarker>, AppError> {
     let bytes = load_dataset_bytes(Dataset::Jobs, require_cache_dir(cache_dir)?).await?;
     parse_jobs(&bytes)
+}
+
+pub async fn load_companies_parquet(cache_dir: &Path) -> Result<Vec<u8>, AppError> {
+    load_dataset_bytes(Dataset::Companies, require_cache_dir(cache_dir)?).await
+}
+
+pub async fn load_watchlist_parquet(
+    cache_dir: &Path,
+    id: &str,
+) -> Result<Option<Vec<u8>>, AppError> {
+    let dataset = match id {
+        "500" => Dataset::Watchlist500,
+        "1000" => Dataset::Watchlist1000,
+        "2000" => Dataset::Watchlist2000,
+        _ => return Ok(None),
+    };
+    Ok(Some(
+        load_dataset_bytes(dataset, require_cache_dir(cache_dir)?).await?,
+    ))
 }
 
 pub async fn load_watchlists(cache_dir: &Path) -> Result<Vec<WatchlistCategory>, AppError> {

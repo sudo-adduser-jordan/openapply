@@ -4,6 +4,7 @@ import { ManifestAtsCard } from '@/components/ManifestAtsCard'
 import { ManifestFilterableGrid } from '@/components/ManifestFilterableGrid'
 import { TimeAgo } from '@/components/TimeAgo'
 import { JobsAndWatchlistsGate } from '@/components/DataGate'
+import { OpenatsControls } from '@/components/OpenatsControls'
 import {
     computeManifest,
     computeJobAtsCards,
@@ -125,6 +126,8 @@ function ManifestContent({
                         <time dateTime={manifest.generated_at}>{formatDate(manifest.generated_at)}</time>
                     </p>
                 </header>
+
+                <OpenatsControls />
 
                 <div className='mb-6 flex items-center gap-2'>
                     <span className='inline-flex items-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--paper)] px-3 py-1 text-xs font-medium text-[var(--muted)]'>

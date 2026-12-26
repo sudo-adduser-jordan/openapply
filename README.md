@@ -5,8 +5,8 @@ Desktop job board viewer built with Tauri 2, Rust, React, and TypeScript. It dow
 ## Architecture
 
 - **Frontend:** React 19, TypeScript, Vite, React Router, Tailwind CSS v4.
-- **Rust workspace:** `crates/openapply-core` handles downloads, parquet parsing, data models, and the on-disk cache. `src-tauri` exposes Tauri commands and browser launching.
-- **Data:** Rust fetches fixed parquet files from the `sudo-adduser-jordan/openats` repository. Parsed rows are returned to the webview through `load_jobs` and `load_watchlists` commands.
+- **Rust workspace:** `crates/openapply-core` handles downloads, parquet parsing, data models, and the on-disk cache. `crates/openats-core` is the Rust port of the Python `openats` collector pipeline: models, normalization, SQLite storage, parquet import/export, collectors, discovery, validation, and pipeline orchestration. `src-tauri` exposes Tauri commands and browser launching.
+- **Data:** Rust prefers the local openats SQLite database (`openats.db` under the app data directory). The database is seeded from the fixed parquet files on `sudo-adduser-jordan/openats` when empty, and remote parquet remains the fallback for `load_jobs` and `load_watchlists`. Local collection, discovery, validation, and dump operations are exposed as `openats_*` Tauri commands and surfaced in the Data Manifest page. The Python reference implementation stays in `openats/` unchanged.
 - **Cache:** downloaded parquet files and timestamps live in the OS app cache directory. Fresh cache entries are reused for 15 minutes; stale entries are refreshed, with the stale copy used as an offline fallback.
 - **Local state:** saved jobs, applied jobs, and custom watchlists remain in webview local storage.
 - **Previous app:** the original Next.js project is preserved unchanged in [`v1/`](v1/README.md).
@@ -45,6 +45,7 @@ Useful Taskfile entry points: `task dev`, `task build`, `task test`, `task test-
 
 ```
 crates/openapply-core/   Rust data fetching, parquet parsing, models, cache
+crates/openats-core/     Rust port of openats collectors, SQLite store, pipeline, discovery
 src-tauri/               Tauri application, commands, capabilities, icons
 src/                     React frontend
   components/            Shared UI

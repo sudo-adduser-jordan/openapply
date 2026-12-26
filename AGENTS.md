@@ -10,6 +10,7 @@ OpenApply is a Tauri 2 desktop app. React renders the existing OpenApply interfa
 - React 19, TypeScript, Vite, React Router (hash router)
 - Tailwind CSS v4, local Fontsource fonts
 - Rust core crate: `arrow`, `parquet`, `reqwest`, `tokio`
+- Rust openats crate: `rusqlite`, `scraper`, `quick-xml`, `arrow`, `parquet`
 - Tests: Vitest + Testing Library + jsdom; Rust unit tests
 
 ## Commands
@@ -30,7 +31,8 @@ OpenApply is a Tauri 2 desktop app. React renders the existing OpenApply interfa
 - Routes live in `src/pages/` and are registered in `src/App.tsx`.
 - Components are in `src/components/`; hooks in `src/hooks/`.
 - Use the `@/` alias for `src/`.
-- All network access and parquet parsing belong in Rust (`crates/openapply-core`). Do not fetch datasets from frontend code.
+- All network access and parquet parsing belong in Rust (`crates/openapply-core` and `crates/openats-core`). Do not fetch datasets from frontend code.
+- `crates/openats-core` ports the Python `openats/` collector pipeline (models, normalization, SQLite schema/views, parquet import/export, collectors, discovery, validation, pipeline). Keep `openats/` untouched as the reference implementation. Data lives under the Tauri app data directory (`openats.db`), with the remote parquet cache used for seeding/fallback.
 - Tauri commands are exposed from `src-tauri/src/lib.rs`. Keep the command surface limited to known datasets and validated actions.
 - Dataset files are fixed in `crates/openapply-core/src/datasets.rs`. Cache data under the Tauri app cache directory; keep the 15-minute freshness policy and stale-cache offline fallback unless intentionally changing behavior.
 - External links are intercepted in `src/lib/external-links.ts` and opened only through the Rust `open_external` command, which permits only `http` and `https`.

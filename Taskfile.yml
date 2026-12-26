@@ -71,7 +71,7 @@ tasks:
     test-rust:
         desc: Run Rust core tests
         cmds:
-            - 'cargo test -p openapply-core{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
+            - 'cargo test -p openapply-core -p openats-core{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
 
     lint:
         desc: Run ESLint

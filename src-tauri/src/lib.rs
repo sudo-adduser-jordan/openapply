@@ -1,11 +1,37 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use openapply_core::datasets::{
-    load_jobs as load_jobs_from_cache, load_watchlists as load_watchlists_from_cache,
+    load_companies_parquet, load_jobs as load_jobs_from_cache,
+    load_watchlist_parquet as load_watchlist_from_cache,
+    load_watchlists as load_watchlists_from_cache,
 };
-use openapply_core::models::{JobMarker, WatchlistCategory};
-use tauri::{AppHandle, Manager};
+use openapply_core::models::{JobMarker, WatchlistCategory, WatchlistCompany};
+use openats_core::database::Database;
+use openats_core::error::AppError;
+use openats_core::http::HttpClient;
+use openats_core::models::Job;
+use openats_core::operations;
+use openats_core::pipeline::{PipelineProgress, PipelineSummary};
+use openats_core::validate::{
+    get_ats_status, validate_company_urls, validate_job_urls, AtsStatusSummary, ValidationSummary,
+};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+
+struct OpenatsState {
+    active: Arc<Mutex<Option<CancellationToken>>>,
+}
+
+impl Default for OpenatsState {
+    fn default() -> Self {
+        Self {
+            active: Arc::new(Mutex::new(None)),
+        }
+    }
+}
 
 fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -13,8 +39,91 @@ fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())
 }
 
+fn data_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
+}
+
+fn openats_db(app: &AppHandle) -> Result<Database, String> {
+    let root = data_root(app)?;
+    let db = Database::new(root.join("openats.db"));
+    db.initialize().map_err(|error| error.to_string())?;
+    Ok(db)
+}
+
+fn parquet_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = data_root(app)?.join("parquet");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
+}
+
+async fn seed_openats(app: &AppHandle) {
+    let Ok(db) = openats_db(app) else {
+        return;
+    };
+    if db.company_count().unwrap_or(0) == 0 {
+        if let Ok(cache) = cache_dir(app) {
+            if let Ok(bytes) = load_companies_parquet(&cache).await {
+                let _ = db.load_companies_bytes(&bytes);
+            }
+            if let Ok(parquet_root) = parquet_dir(app) {
+                let watchlist_dir = parquet_root.join("watchlists");
+                let _ = std::fs::create_dir_all(&watchlist_dir);
+                for id in ["500", "1000", "2000"] {
+                    if let Ok(Some(bytes)) = load_watchlist_from_cache(&cache, id).await {
+                        let _ = std::fs::write(watchlist_dir.join(format!("{id}.parquet")), bytes);
+                    }
+                }
+                let _ = db.load_watchlists_dir(&watchlist_dir);
+            }
+        }
+    }
+}
+
+fn job_to_marker(job: Job) -> JobMarker {
+    JobMarker {
+        url: job.url,
+        title: job.title,
+        location: job.location.unwrap_or_default(),
+        company: job.company,
+        ats_id: job.ats_id.unwrap_or_default(),
+        id: job.global_id.clone(),
+        salary_currency: job.salary_currency,
+        salary_period: job.salary_period,
+        salary_summary: job.salary_summary,
+        experience: None,
+        posted_at: job.posted_at,
+        ats_type: Some(job.ats_type.as_str().to_string()),
+        global_id: Some(job.global_id),
+        is_remote: job.is_remote,
+        salary_min: job.salary_min,
+        salary_max: job.salary_max,
+        department: job.department,
+        team: None,
+        employment_type: job.employment_type,
+        requisition_id: job.requisition_id,
+        apply_url: None,
+        commitment: None,
+        country_iso: job.country_iso,
+        region: job.region,
+        lat: None,
+        lon: None,
+    }
+}
+
 #[tauri::command]
 async fn load_jobs(app: AppHandle) -> Result<Vec<JobMarker>, String> {
+    if let Ok(db) = openats_db(&app) {
+        if db.read_jobs().map(|jobs| !jobs.is_empty()).unwrap_or(false) {
+            let jobs = db.read_jobs().map_err(|error| error.to_string())?;
+            return Ok(jobs.into_iter().map(job_to_marker).collect());
+        }
+    }
+    seed_openats(&app).await;
     let cache_dir = cache_dir(&app)?;
     load_jobs_from_cache(&cache_dir)
         .await
@@ -23,10 +132,378 @@ async fn load_jobs(app: AppHandle) -> Result<Vec<JobMarker>, String> {
 
 #[tauri::command]
 async fn load_watchlists(app: AppHandle) -> Result<Vec<WatchlistCategory>, String> {
+    if let Ok(db) = openats_db(&app) {
+        let rows = db.read_watchlists(None).unwrap_or_default();
+        if !rows.is_empty() {
+            let mut by_source: std::collections::BTreeMap<String, Vec<WatchlistCompany>> =
+                std::collections::BTreeMap::new();
+            for row in rows {
+                let source = row.get("watchlist").cloned().unwrap_or_default();
+                by_source.entry(source).or_default().push(WatchlistCompany {
+                    name: row.get("company_name").cloned().unwrap_or_default(),
+                    slug: row.get("company_slug").cloned().unwrap_or_default(),
+                    ats: row.get("ats").cloned().unwrap_or_default(),
+                });
+            }
+            if !by_source.is_empty() {
+                let mut categories = Vec::new();
+                for (id, companies) in by_source {
+                    if companies.is_empty() {
+                        continue;
+                    }
+                    let total_jobs = companies.len();
+                    categories.push(WatchlistCategory {
+                        description: format!("{id} companies"),
+                        source: format!("watchlists/{id}.parquet"),
+                        name: id.clone(),
+                        id,
+                        companies,
+                        total_jobs,
+                    });
+                }
+                return Ok(categories);
+            }
+        }
+    }
+    seed_openats(&app).await;
     let cache_dir = cache_dir(&app)?;
     load_watchlists_from_cache(&cache_dir)
         .await
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn openats_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    let db = openats_db(&app)?;
+    let parquet = parquet_dir(&app)?;
+    let preview = operations::status_preview(&db, &parquet).map_err(|e| e.to_string())?;
+    let status = get_ats_status(&[]);
+    Ok(serde_json::json!({
+        "preview": preview,
+        "ats": status,
+    }))
+}
+
+#[tauri::command]
+fn openats_list_ats() -> AtsStatusSummary {
+    get_ats_status(&[])
+}
+
+#[tauri::command]
+fn openats_discoverers() -> Vec<String> {
+    openats_core::discovery::registered_discoverers()
+        .into_iter()
+        .map(|ats| ats.as_str().to_string())
+        .collect()
+}
+
+fn emit_progress(app: &AppHandle, progress: PipelineProgress) {
+    let _ = app.emit("openats-progress", progress);
+}
+
+async fn start_collect<F, Fut>(
+    app: AppHandle,
+    state: State<'_, OpenatsState>,
+    operation: F,
+) -> Result<PipelineSummary, String>
+where
+    F: FnOnce(CancellationToken, openats_core::pipeline::ProgressCallback) -> Fut,
+    Fut: std::future::Future<Output = Result<PipelineSummary, AppError>>,
+{
+    {
+        let mut active = state.active.lock().await;
+        if active.is_some() {
+            return Err("A collection is already running".to_string());
+        }
+        *active = Some(CancellationToken::new());
+    }
+    let token = {
+        let active = state.active.lock().await;
+        active.clone().unwrap_or_default()
+    };
+    let app_handle = app.clone();
+    let progress: openats_core::pipeline::ProgressCallback =
+        Arc::new(move |event| emit_progress(&app_handle, event));
+    let result = operation(token, progress).await;
+    let mut active = state.active.lock().await;
+    *active = None;
+    result.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn openats_collect_all(
+    app: AppHandle,
+    state: State<'_, OpenatsState>,
+    skip: Option<Vec<String>>,
+    concurrent: Option<bool>,
+    include_descriptions: Option<bool>,
+) -> Result<PipelineSummary, String> {
+    let db = openats_db(&app)?;
+    let parquet = parquet_dir(&app)?;
+    let skip = skip.unwrap_or_default();
+    let concurrent = concurrent.unwrap_or(false);
+    let include_descriptions = include_descriptions.unwrap_or(true);
+    start_collect(app.clone(), state, move |cancel, progress| async move {
+        operations::collect_all(
+            &db,
+            &parquet,
+            &skip,
+            concurrent,
+            include_descriptions,
+            cancel,
+            Some(progress),
+        )
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn openats_collect_company(
+    app: AppHandle,
+    state: State<'_, OpenatsState>,
+    companies: Vec<String>,
+    concurrent: Option<bool>,
+    include_descriptions: Option<bool>,
+) -> Result<PipelineSummary, String> {
+    if companies.is_empty() {
+        return Err("At least one company is required".to_string());
+    }
+    let db = openats_db(&app)?;
+    let parquet = parquet_dir(&app)?;
+    let concurrent = concurrent.unwrap_or(false);
+    let include_descriptions = include_descriptions.unwrap_or(true);
+    start_collect(app.clone(), state, move |cancel, progress| async move {
+        operations::collect_company(
+            &db,
+            &parquet,
+            &companies,
+            concurrent,
+            include_descriptions,
+            cancel,
+            Some(progress),
+        )
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn openats_collect_ats(
+    app: AppHandle,
+    state: State<'_, OpenatsState>,
+    ats: Vec<String>,
+    skip: Option<Vec<String>>,
+    concurrent: Option<bool>,
+    include_descriptions: Option<bool>,
+) -> Result<PipelineSummary, String> {
+    if ats.is_empty() {
+        return Err("At least one ATS type is required".to_string());
+    }
+    let db = openats_db(&app)?;
+    let parquet = parquet_dir(&app)?;
+    let skip = skip.unwrap_or_default();
+    let concurrent = concurrent.unwrap_or(false);
+    let include_descriptions = include_descriptions.unwrap_or(true);
+    start_collect(app.clone(), state, move |cancel, progress| async move {
+        operations::collect_ats(
+            &db,
+            &parquet,
+            &ats,
+            &skip,
+            concurrent,
+            include_descriptions,
+            cancel,
+            Some(progress),
+        )
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn openats_collect_watchlist(
+    app: AppHandle,
+    state: State<'_, OpenatsState>,
+    watchlist: Option<String>,
+    skip_ats: Option<Vec<String>>,
+    concurrent: Option<bool>,
+    include_descriptions: Option<bool>,
+) -> Result<PipelineSummary, String> {
+    let db = openats_db(&app)?;
+    let parquet = parquet_dir(&app)?;
+    let skip_ats = skip_ats.unwrap_or_default();
+    let concurrent = concurrent.unwrap_or(false);
+    let include_descriptions = include_descriptions.unwrap_or(true);
+    start_collect(app.clone(), state, move |cancel, progress| async move {
+        operations::collect_watchlist(
+            &db,
+            &parquet,
+            watchlist.as_deref(),
+            &skip_ats,
+            concurrent,
+            include_descriptions,
+            cancel,
+            Some(progress),
+        )
+        .await
+    })
+    .await
+}
+
+#[tauri::command]
+async fn openats_cancel(state: State<'_, OpenatsState>) -> Result<bool, String> {
+    let active = state.active.lock().await;
+    if let Some(token) = active.as_ref() {
+        token.cancel();
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+async fn openats_discover(
+    app: AppHandle,
+    ats: Option<String>,
+    dry_run: Option<bool>,
+) -> Result<operations::DiscoverSummary, String> {
+    let db = openats_db(&app)?;
+    operations::discover(&db, ats.as_deref(), dry_run.unwrap_or(false))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn openats_discover_verify(
+    offline: Option<bool>,
+    verbose: Option<bool>,
+) -> operations::DiscoverVerifySummary {
+    operations::discover_verify(offline.unwrap_or(false), verbose.unwrap_or(false)).await
+}
+
+#[tauri::command]
+async fn openats_validate_jobs(
+    app: AppHandle,
+    workers: Option<usize>,
+    dry_run: Option<bool>,
+) -> Result<ValidationSummary, String> {
+    let db = openats_db(&app)?;
+    let client = HttpClient::new().map_err(|error| error.to_string())?;
+    validate_job_urls(
+        &db,
+        workers.unwrap_or(16).max(1),
+        dry_run.unwrap_or(false),
+        &client,
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn openats_validate_companies(
+    app: AppHandle,
+    workers: Option<usize>,
+    dry_run: Option<bool>,
+) -> Result<ValidationSummary, String> {
+    let db = openats_db(&app)?;
+    let client = HttpClient::new().map_err(|error| error.to_string())?;
+    validate_company_urls(
+        &db,
+        workers.unwrap_or(16).max(1),
+        dry_run.unwrap_or(false),
+        &client,
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn openats_dump(
+    app: AppHandle,
+    kind: String,
+    args: Option<Vec<String>>,
+) -> Result<operations::DumpSummary, String> {
+    let db = openats_db(&app)?;
+    let parquet = parquet_dir(&app)?;
+    let args = args.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = match kind.as_str() {
+            "recent" => operations::dump_recent(&db, &parquet),
+            "ats" => operations::dump_ats(
+                &db,
+                &parquet,
+                if args.is_empty() {
+                    None
+                } else {
+                    Some(args.as_slice())
+                },
+            ),
+            "company" => operations::dump_company(
+                &db,
+                &parquet,
+                if args.is_empty() {
+                    None
+                } else {
+                    Some(args.as_slice())
+                },
+            ),
+            "companies-table" => operations::dump_companies_table(&db, &parquet),
+            "watchlist-table" => operations::dump_watchlist_table(&db, &parquet),
+            "watchlist" => {
+                operations::dump_watchlist(&db, &parquet, args.first().map(String::as_str))
+            }
+            _ => Err(AppError::InvalidInput(format!("unknown dump kind: {kind}"))),
+        };
+        result.map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn openats_load_database(app: AppHandle) -> Result<serde_json::Value, String> {
+    let db = openats_db(&app)?;
+    let cache = cache_dir(&app)?;
+    let parquet = parquet_dir(&app)?;
+    let companies = load_companies_parquet(&cache)
+        .await
+        .map_err(|error| error.to_string())?;
+    let company_count = db
+        .load_companies_bytes(&companies)
+        .map_err(|error| error.to_string())?;
+    let watchlists_dir = parquet.join("watchlists");
+    std::fs::create_dir_all(&watchlists_dir).map_err(|error| error.to_string())?;
+    for id in ["500", "1000", "2000"] {
+        if let Ok(Some(bytes)) = load_watchlist_from_cache(&cache, id).await {
+            std::fs::write(watchlists_dir.join(format!("{id}.parquet")), bytes)
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    let watchlist_count = db
+        .load_watchlists_dir(&watchlists_dir)
+        .map_err(|error| error.to_string())?;
+    Ok(serde_json::json!({
+        "companies": company_count,
+        "watchlists": watchlist_count,
+    }))
+}
+
+#[tauri::command]
+async fn openats_watchlist_titles(app: AppHandle) -> Result<Vec<String>, String> {
+    let db = openats_db(&app)?;
+    let mut sources = db.read_watchlist_sources().map_err(|e| e.to_string())?;
+    if sources.is_empty() {
+        let parquet = parquet_dir(&app)?;
+        sources = operations::list_watchlist_titles(&parquet).map_err(|e| e.to_string())?;
+    }
+    Ok(sources)
+}
+
+#[tauri::command]
+async fn openats_remove_unwatched(app: AppHandle, dry_run: Option<bool>) -> Result<usize, String> {
+    let db = openats_db(&app)?;
+    operations::remove_unwatched(&db, dry_run.unwrap_or(false)).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -43,6 +520,7 @@ fn open_external(app: AppHandle, url: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(OpenatsState::default())
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -51,6 +529,22 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_jobs,
             load_watchlists,
+            openats_status,
+            openats_list_ats,
+            openats_discoverers,
+            openats_collect_all,
+            openats_collect_company,
+            openats_collect_ats,
+            openats_collect_watchlist,
+            openats_cancel,
+            openats_discover,
+            openats_discover_verify,
+            openats_validate_jobs,
+            openats_validate_companies,
+            openats_dump,
+            openats_load_database,
+            openats_watchlist_titles,
+            openats_remove_unwatched,
             open_external
         ])
         .run(tauri::generate_context!())

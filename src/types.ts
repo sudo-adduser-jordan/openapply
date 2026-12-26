@@ -137,3 +137,64 @@ export interface UseSavedCompaniesReturn {
     removeFromList: (name: string, listId: string) => void
     refresh: () => void
 }
+
+export interface OpenatsAtsStatus {
+    missing_ats: string[]
+    disabled_ats: string[]
+    enabled_ats: string[]
+}
+
+export interface OpenatsStatus {
+    preview: {
+        companyCount: number
+        jobCount: number
+        recentJobCount: number
+        parquetDir: string
+        watchlists: string[]
+    }
+    ats: OpenatsAtsStatus
+}
+
+export interface OpenatsProgress {
+    processed: number
+    total: number
+    jobs_collected: number
+    jobs_persisted: number
+    failures: number
+    ats?: string | null
+    slug?: string | null
+    error?: string | null
+}
+
+export interface OpenatsPipelineSummary {
+    total_companies: number
+    total_jobs: number
+    jobs_persisted: number
+    failures: number
+    cancelled: boolean
+    duration_ms: number
+}
+
+export interface OpenatsDumpSummary {
+    rows: number
+    path?: string | null
+}
+
+export interface OpenatsDiscoverSummary {
+    companies: Array<{ slug: string; name: string; ats: string }>
+    count: number
+    dry_run: boolean
+}
+
+export interface OpenatsValidationSummary {
+    passed: number
+    failed: number
+    skipped: number
+    total: number
+    removed: number
+}
+
+export interface OpenatsVerifySummary {
+    report: string
+    unreachable: string[]
+}
