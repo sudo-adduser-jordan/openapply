@@ -138,6 +138,11 @@ impl Database {
         read_jobs(&connection, "jobs_recent", None)
     }
 
+    pub fn read_job_summaries(&self) -> Result<Vec<Job>> {
+        let connection = self.connect()?;
+        read_job_summaries(&connection, "jobs")
+    }
+
     pub fn read_jobs_for_company(&self, company: &str) -> Result<Vec<Job>> {
         let connection = self.connect()?;
         read_jobs(
@@ -661,6 +666,56 @@ fn column_values(job: &Job) -> Vec<Option<String>> {
         .iter()
         .map(|column| job_column_value(job, column))
         .collect()
+}
+
+fn read_job_summaries(connection: &Connection, table: &str) -> Result<Vec<Job>> {
+    let sql = format!(
+        "SELECT global_id, url, title, company, ats_type, ats_id, location, country_iso, region, \
+         is_remote, salary_currency, salary_period, salary_summary, salary_min, salary_max, \
+         employment_type, department, requisition_id, posted_at FROM \"{table}\""
+    );
+    let mut statement = connection.prepare(&sql)?;
+    let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Job> {
+        let ats_type = row
+            .get::<_, Option<String>>(4)?
+            .as_deref()
+            .and_then(AtsType::parse)
+            .unwrap_or(AtsType::Custom);
+        let mut job = Job {
+            global_id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+            url: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            title: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+            company: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            ats_type,
+            ats_id: row.get(5)?,
+            location: row.get(6)?,
+            country_iso: row.get(7)?,
+            region: row.get(8)?,
+            is_remote: row.get::<_, Option<i64>>(9)?.map(|value| value != 0),
+            salary_currency: row.get(10)?,
+            salary_period: row.get(11)?,
+            salary_summary: row.get(12)?,
+            salary_min: row.get(13)?,
+            salary_max: row.get(14)?,
+            employment_type: row.get(15)?,
+            department: row.get(16)?,
+            requisition_id: row.get(17)?,
+            description: None,
+            posted_at: row.get(18)?,
+            fetched_at: None,
+            language: None,
+            raw: None,
+        };
+        if job.global_id.is_empty() {
+            job.finalize();
+        }
+        Ok(job)
+    };
+    let jobs = statement
+        .query_map([], map_row)?
+        .filter_map(std::result::Result::ok)
+        .collect();
+    Ok(jobs)
 }
 
 fn read_jobs(

@@ -66,10 +66,17 @@ fn database_roundtrip_and_parquet_export() {
         Some("42".to_string()),
     );
     job.posted_at = Some(openats_core::models::now_iso());
+    job.description = Some("Long description".to_string());
+    job.raw = Some(serde_json::json!({"source": "test"}));
     normalize_job(&mut job);
     db.insert_jobs(&[job.clone()]).unwrap();
     assert_eq!(db.read_jobs().unwrap().len(), 1);
     assert_eq!(db.read_recent_jobs().unwrap().len(), 1);
+    let summaries = db.read_job_summaries().unwrap();
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].global_id, job.global_id);
+    assert_eq!(summaries[0].description, None);
+    assert_eq!(summaries[0].raw, None);
 
     let parquet_dir = dir.path().join("parquet");
     let rows = db.dump_jobs_recent(&parquet_dir).unwrap();

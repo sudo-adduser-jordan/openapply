@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { loadAts, loadCompanies, loadJobs, loadWatchlists } from '@/lib/backend'
 import { IS_STATIC_PARQUET } from '@/lib/data-source'
@@ -69,20 +69,26 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const companies = useResource(companiesLoader)
     const ats = useResource(atsLoader)
 
+    const jobsLoadingRef = useRef(jobs.loading)
+    jobsLoadingRef.current = jobs.loading
+
     useEffect(() => {
         if (IS_STATIC_PARQUET) return
         let cancelled = false
         let unlisten: (() => void) | undefined
         let refreshTimer: ReturnType<typeof setTimeout> | null = null
         let lastRefreshAt = 0
-        let lastPersisted = -1
-        let previousDone = false
+        const persistedByJob = new Map<number, number>()
 
         const scheduleJobsRefresh = () => {
             if (refreshTimer !== null) return
             const delay = Math.max(0, PROGRESS_REFRESH_MS - (Date.now() - lastRefreshAt))
             refreshTimer = setTimeout(() => {
                 refreshTimer = null
+                if (jobsLoadingRef.current) {
+                    scheduleJobsRefresh()
+                    return
+                }
                 lastRefreshAt = Date.now()
                 jobs.retry()
             }, delay)
@@ -93,14 +99,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
             const progress = event.payload
             if (!progress) return
             const persisted = progress.jobs_persisted ?? 0
-            const done = Boolean(progress.done)
-            if ((previousDone && !done) || (!done && progress.processed === 0 && persisted === 0)) {
-                lastPersisted = 0
-            }
-            previousDone = done
-            if (persisted > lastPersisted) {
-                lastPersisted = persisted
+            const jobId = progress.job_id ?? 0
+            const previous = persistedByJob.get(jobId)
+            if (previous === undefined) {
+                persistedByJob.set(jobId, persisted)
                 if (persisted > 0) scheduleJobsRefresh()
+                return
+            }
+            if (persisted > previous) {
+                persistedByJob.set(jobId, persisted)
+                scheduleJobsRefresh()
             }
         })
             .then((fn) => {

@@ -221,7 +221,7 @@ fn job_to_marker(job: Job) -> JobMarker {
 async fn load_jobs(app: AppHandle) -> Result<Vec<JobMarker>, String> {
     ensure_seeded(&app).await?;
     let db = openats_db(&app)?;
-    let jobs = db.read_jobs().map_err(|error| error.to_string())?;
+    let jobs = db.read_job_summaries().map_err(|error| error.to_string())?;
     Ok(jobs.into_iter().map(job_to_marker).collect())
 }
 
