@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use futures_util::stream::{self, StreamExt};
@@ -38,6 +38,8 @@ pub struct PipelineProgress {
     pub ats: Option<String>,
     pub slug: Option<String>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub done: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -51,6 +53,18 @@ pub struct PipelineSummary {
 }
 
 pub type ProgressCallback = Arc<dyn Fn(PipelineProgress) + Send + Sync>;
+
+fn lock_progress(
+    state: &Arc<StdMutex<PipelineProgress>>,
+) -> std::sync::MutexGuard<'_, PipelineProgress> {
+    state.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn emit_snapshot(callback: &Option<ProgressCallback>, state: &Arc<StdMutex<PipelineProgress>>) {
+    if let Some(callback) = callback {
+        callback(lock_progress(state).clone());
+    }
+}
 
 struct TokenBucket {
     rate: f64,
@@ -130,24 +144,33 @@ pub async fn run_pipeline(
     let start = std::time::Instant::now();
     let total = items.len();
     let limiters = Arc::new(Mutex::new(HashMap::new()));
+    let progress_state = Arc::new(StdMutex::new(PipelineProgress {
+        total,
+        ..Default::default()
+    }));
+    emit_snapshot(&progress, &progress_state);
     let (sender, mut receiver) = mpsc::channel::<Vec<Job>>(100);
     let db_clone = db.clone();
+    let writer_state = progress_state.clone();
+    let writer_progress = progress.clone();
     let writer = tokio::spawn(async move {
         let mut persisted = 0usize;
-        let mut buffer: Vec<Job> = Vec::new();
         while let Some(batch) = receiver.recv().await {
-            buffer.extend(batch);
-            if buffer.len() >= BATCH_SIZE {
-                let count = buffer.len();
-                let _ = db_clone.insert_jobs(&buffer);
-                persisted += count;
-                buffer.clear();
+            if batch.is_empty() {
+                continue;
             }
-        }
-        if !buffer.is_empty() {
-            let count = buffer.len();
-            let _ = db_clone.insert_jobs(&buffer);
-            persisted += count;
+            let count = batch.len();
+            match db_clone.insert_jobs(&batch) {
+                Ok(()) => {
+                    persisted += count;
+                    lock_progress(&writer_state).jobs_persisted = persisted;
+                    emit_snapshot(&writer_progress, &writer_state);
+                }
+                Err(error) => {
+                    lock_progress(&writer_state).error = Some(error.to_string());
+                    emit_snapshot(&writer_progress, &writer_state);
+                }
+            }
         }
         persisted
     });
@@ -157,6 +180,23 @@ pub async fn run_pipeline(
     let mut failures = 0usize;
     let mut cancelled = false;
     let concurrency = if concurrent { CONCURRENCY } else { 1 };
+    let report = |processed: usize,
+                  jobs_collected: usize,
+                  failures: usize,
+                  item: &JobToCollect,
+                  error: Option<String>| {
+        {
+            let mut state = lock_progress(&progress_state);
+            state.processed = processed;
+            state.total = total;
+            state.jobs_collected = jobs_collected;
+            state.failures = failures;
+            state.ats = Some(item.ats.as_str().to_string());
+            state.slug = Some(item.slug.clone());
+            state.error = error;
+        }
+        emit_snapshot(&progress, &progress_state);
+    };
     if concurrent {
         let mut stream = stream::iter(items.into_iter().map(|item| {
             let limiters = limiters.clone();
@@ -171,6 +211,7 @@ pub async fn run_pipeline(
                 cancelled = true;
                 break;
             }
+            let mut error = None;
             match result {
                 Ok(jobs) => {
                     if !jobs.is_empty() {
@@ -178,34 +219,13 @@ pub async fn run_pipeline(
                         let _ = sender.send(jobs).await;
                     }
                 }
-                Err(error) => {
+                Err(fetch_error) => {
                     failures += 1;
-                    if let Some(callback) = &progress {
-                        callback(PipelineProgress {
-                            processed,
-                            total,
-                            jobs_collected,
-                            failures,
-                            ats: Some(item.ats.as_str().to_string()),
-                            slug: Some(item.slug.clone()),
-                            error: Some(error.to_string()),
-                            ..Default::default()
-                        });
-                    }
+                    error = Some(fetch_error.to_string());
                 }
             }
             processed += 1;
-            if let Some(callback) = &progress {
-                callback(PipelineProgress {
-                    processed,
-                    total,
-                    jobs_collected,
-                    failures,
-                    ats: Some(item.ats.as_str().to_string()),
-                    slug: Some(item.slug.clone()),
-                    ..Default::default()
-                });
-            }
+            report(processed, jobs_collected, failures, &item, error);
         }
     } else {
         for item in items {
@@ -214,6 +234,7 @@ pub async fn run_pipeline(
                 break;
             }
             let result = fetch_company(&item, &limiters, include_descriptions).await;
+            let mut error = None;
             match result {
                 Ok(jobs) => {
                     if !jobs.is_empty() {
@@ -221,40 +242,29 @@ pub async fn run_pipeline(
                         let _ = sender.send(jobs).await;
                     }
                 }
-                Err(error) => {
+                Err(fetch_error) => {
                     failures += 1;
-                    if let Some(callback) = &progress {
-                        callback(PipelineProgress {
-                            processed,
-                            total,
-                            jobs_collected,
-                            failures,
-                            ats: Some(item.ats.as_str().to_string()),
-                            slug: Some(item.slug.clone()),
-                            error: Some(error.to_string()),
-                            ..Default::default()
-                        });
-                    }
+                    error = Some(fetch_error.to_string());
                 }
             }
             processed += 1;
-            if let Some(callback) = &progress {
-                callback(PipelineProgress {
-                    processed,
-                    total,
-                    jobs_collected,
-                    failures,
-                    ats: Some(item.ats.as_str().to_string()),
-                    slug: Some(item.slug.clone()),
-                    ..Default::default()
-                });
-            }
+            report(processed, jobs_collected, failures, &item, error);
         }
     }
     drop(sender);
     let persisted = writer.await.unwrap_or(0);
     let recent = db.read_recent_jobs().unwrap_or_default();
     let _ = write_jobs_parquet(&parquet_dir.join("jobs_recent.parquet"), &recent);
+    {
+        let mut state = lock_progress(&progress_state);
+        state.processed = processed;
+        state.total = total;
+        state.jobs_collected = jobs_collected;
+        state.jobs_persisted = persisted;
+        state.failures = failures;
+        state.done = true;
+    }
+    emit_snapshot(&progress, &progress_state);
     Ok(PipelineSummary {
         total_companies: total,
         total_jobs: jobs_collected,

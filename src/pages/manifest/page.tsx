@@ -129,7 +129,7 @@ function ManifestContent({
 
     return (
         <div className='flex h-screen flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
-            <PageHeader />
+            <PageHeader showCollectionProgress={false} />
 
             <main className='mx-auto w-full max-w-7xl px-6 py-12 md:py-16'>
                 <header className='mb-14'>

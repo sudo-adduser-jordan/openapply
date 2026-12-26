@@ -899,6 +899,8 @@ pub const SELECT_ALL_COMPANIES: &str = r####"SELECT * FROM companies"####;
 pub const SELECT_APP_META: &str = r####"SELECT value FROM app_meta WHERE key = ?"####;
 pub const SELECT_ATS: &str = r####"SELECT * FROM ats ORDER BY ats"####;
 pub const SELECT_ATS_COUNT: &str = r####"SELECT COUNT(*) FROM ats"####;
+pub const SELECT_JOBS_COUNT: &str = r####"SELECT COUNT(*) FROM jobs"####;
+pub const SELECT_JOBS_RECENT_COUNT: &str = r####"SELECT COUNT(*) FROM jobs_recent"####;
 pub const SELECT_ALL_FROM_TABLE_TEMPLATE: &str = r####"SELECT * FROM "{table_name}""####;
 pub const SELECT_COMPANIES_ATS: &str = r####"SELECT ats, name, slug, url FROM companies"####;
 pub const SELECT_COMPANIES_BY_NAME: &str =

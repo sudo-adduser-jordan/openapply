@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import App from '@/App'
 import { DataProvider } from '@/data/DataProvider'
@@ -22,8 +22,28 @@ const backend = vi.hoisted(() => ({
 
 vi.mock('@/lib/backend', () => backend)
 
+const eventBus = vi.hoisted(() => {
+    const listeners = new Map<string, Set<(event: { payload: unknown }) => void>>()
+    return {
+        emit(event: string, payload: unknown) {
+            for (const handler of listeners.get(event) ?? []) handler({ payload })
+        },
+        listeners,
+        reset() {
+            listeners.clear()
+        },
+    }
+})
+
 vi.mock('@tauri-apps/api/event', () => ({
-    listen: vi.fn().mockResolvedValue(() => undefined),
+    listen: vi.fn(async (event: string, handler: (event: { payload: unknown }) => void) => {
+        const handlers = eventBus.listeners.get(event) ?? new Set()
+        handlers.add(handler)
+        eventBus.listeners.set(event, handlers)
+        return () => {
+            handlers.delete(handler)
+        }
+    }),
 }))
 
 const summary = {
@@ -58,6 +78,7 @@ function renderRoute(route: string) {
 
 beforeEach(() => {
     vi.clearAllMocks()
+    eventBus.reset()
     backend.loadJobs.mockResolvedValue([])
     backend.loadWatchlists.mockResolvedValue([])
     backend.loadCompanies.mockResolvedValue([])
@@ -99,6 +120,85 @@ describe('StartCollectionPage', () => {
         })
         expect(await screen.findByText('Engineer')).toBeInTheDocument()
         expect(screen.queryByRole('heading', { name: 'No jobs yet' })).not.toBeInTheDocument()
+    })
+
+    it('shows a progress bar and live status values while collecting', async () => {
+        let resolveCollection: (value: typeof summary) => void = () => undefined
+        const pendingCollection = new Promise<typeof summary>((resolve) => {
+            resolveCollection = resolve
+        })
+        backend.collectAll.mockReturnValueOnce(pendingCollection)
+        backend.loadJobs.mockResolvedValueOnce([]).mockResolvedValue([job])
+
+        renderRoute('/jobs')
+        fireEvent.click(await screen.findByRole('button', { name: 'Start data collection' }))
+        await waitFor(() => {
+            expect(backend.collectAll).toHaveBeenCalled()
+        })
+
+        await act(async () => {
+            eventBus.emit('openats-progress', {
+                processed: 2,
+                total: 100,
+                jobs_collected: 5,
+                jobs_persisted: 3,
+                failures: 1,
+                ats: 'greenhouse',
+                slug: 'acme',
+                done: false,
+            })
+        })
+
+        const bar = await screen.findByRole('progressbar', { name: 'Collection progress' })
+        expect(bar).toHaveAttribute('aria-valuenow', '2')
+        expect(bar).toHaveAttribute('aria-valuemax', '100')
+        expect(screen.getByText('2 / 100 companies · 2%')).toBeInTheDocument()
+        expect(screen.getByText('Jobs fetched').closest('div')).toHaveTextContent('Jobs fetched5')
+        expect(screen.getByText('Jobs saved').closest('div')).toHaveTextContent('Jobs saved3')
+        expect(screen.getByText('Failures').closest('div')).toHaveTextContent('Failures1')
+        expect(screen.getByText('greenhouse · acme')).toBeInTheDocument()
+
+        await act(async () => {
+            resolveCollection(summary)
+            await pendingCollection
+        })
+    })
+
+    it('loads jobs dynamically while collection is still running', async () => {
+        let resolveCollection: (value: typeof summary) => void = () => undefined
+        const pendingCollection = new Promise<typeof summary>((resolve) => {
+            resolveCollection = resolve
+        })
+        backend.collectAll.mockReturnValueOnce(pendingCollection)
+        backend.loadJobs.mockResolvedValueOnce([]).mockResolvedValue([job])
+
+        renderRoute('/jobs')
+        fireEvent.click(await screen.findByRole('button', { name: 'Start data collection' }))
+        await waitFor(() => {
+            expect(backend.collectAll).toHaveBeenCalled()
+        })
+
+        await act(async () => {
+            eventBus.emit('openats-progress', {
+                processed: 1,
+                total: 100,
+                jobs_collected: 1,
+                jobs_persisted: 1,
+                failures: 0,
+                ats: 'greenhouse',
+                slug: 'acme',
+                done: false,
+            })
+        })
+
+        expect(await screen.findByText('Engineer')).toBeInTheDocument()
+        expect(screen.queryByRole('heading', { name: 'No jobs yet' })).not.toBeInTheDocument()
+        expect(backend.loadJobs.mock.calls.length).toBeGreaterThanOrEqual(2)
+
+        await act(async () => {
+            resolveCollection(summary)
+            await pendingCollection
+        })
     })
 
     it('keeps the Data page available with no jobs', async () => {

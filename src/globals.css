@@ -174,6 +174,61 @@ body {
     }
 }
 
+/* Collection progress bar */
+@keyframes collection-progress-stripes {
+    from {
+        background-position: 1rem 0;
+    }
+    to {
+        background-position: 0 0;
+    }
+}
+
+@keyframes collection-progress-indeterminate {
+    0% {
+        transform: translateX(-100%);
+    }
+    50% {
+        transform: translateX(80%);
+    }
+    100% {
+        transform: translateX(250%);
+    }
+}
+
+.collection-progress-fill {
+    background-image: linear-gradient(
+        45deg,
+        rgba(255, 255, 255, 0.22) 25%,
+        transparent 25%,
+        transparent 50%,
+        rgba(255, 255, 255, 0.22) 50%,
+        rgba(255, 255, 255, 0.22) 75%,
+        transparent 75%,
+        transparent
+    );
+    background-size: 1rem 1rem;
+    animation: collection-progress-stripes 0.8s linear infinite;
+    transition: width 300ms ease;
+}
+
+.collection-progress-indeterminate {
+    width: 40%;
+    animation: collection-progress-indeterminate 1.25s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .collection-progress-fill,
+    .collection-progress-indeterminate {
+        animation-duration: 0s;
+        animation-iteration-count: 1;
+    }
+
+    .collection-progress-indeterminate {
+        width: 100%;
+    }
+}
+
 /* Markdown content styling */
 .markdown-content > *:last-child {
     margin-bottom: 0 !important;

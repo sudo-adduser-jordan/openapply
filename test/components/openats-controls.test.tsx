@@ -1,10 +1,30 @@
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { OpenatsControls } from '@/components/OpenatsControls'
 import { collectCompany } from '@/lib/backend'
 
+const eventBus = vi.hoisted(() => {
+    const listeners = new Map<string, Set<(event: { payload: unknown }) => void>>()
+    return {
+        emit(event: string, payload: unknown) {
+            for (const handler of listeners.get(event) ?? []) handler({ payload })
+        },
+        listeners,
+        reset() {
+            listeners.clear()
+        },
+    }
+})
+
 vi.mock('@tauri-apps/api/event', () => ({
-    listen: vi.fn().mockResolvedValue(() => undefined),
+    listen: vi.fn(async (event: string, handler: (event: { payload: unknown }) => void) => {
+        const handlers = eventBus.listeners.get(event) ?? new Set()
+        handlers.add(handler)
+        eventBus.listeners.set(event, handlers)
+        return () => {
+            handlers.delete(handler)
+        }
+    }),
 }))
 
 vi.mock('@/lib/backend', () => ({
@@ -33,6 +53,10 @@ const companies = [
 ]
 
 describe('OpenatsControls', () => {
+    afterEach(() => {
+        eventBus.reset()
+    })
+
     it('renders status when atsCount is absent from an older backend', async () => {
         render(<OpenatsControls />)
         expect(await screen.findByText(/1 companies · 0 ats · 2 jobs/)).toBeInTheDocument()
@@ -67,6 +91,44 @@ describe('OpenatsControls', () => {
         fireEvent.click(collectButton)
         await waitFor(() => {
             expect(collectCompany).toHaveBeenCalledWith(['walmart'], { concurrent: false })
+        })
+    })
+
+    it('shows live progress while a collection is running', async () => {
+        render(<OpenatsControls companies={companies} />)
+        expect(await screen.findByText(/1 companies · 0 ats · 2 jobs/)).toBeInTheDocument()
+
+        await act(async () => {
+            eventBus.emit('openats-progress', {
+                processed: 1,
+                total: 10,
+                jobs_collected: 4,
+                jobs_persisted: 2,
+                failures: 0,
+                ats: 'bamboohr',
+                slug: 'walmart',
+                done: false,
+            })
+        })
+
+        expect(await screen.findByRole('progressbar', { name: 'Collection progress' })).toBeInTheDocument()
+        expect(screen.getByText('1 / 10 companies · 10%')).toBeInTheDocument()
+        expect(screen.getByText('Jobs fetched').closest('div')).toHaveTextContent('Jobs fetched4')
+        expect(screen.getByText('Jobs saved').closest('div')).toHaveTextContent('Jobs saved2')
+
+        await act(async () => {
+            eventBus.emit('openats-progress', {
+                processed: 10,
+                total: 10,
+                jobs_collected: 4,
+                jobs_persisted: 2,
+                failures: 0,
+                done: true,
+            })
+        })
+
+        await waitFor(() => {
+            expect(screen.queryByRole('progressbar', { name: 'Collection progress' })).not.toBeInTheDocument()
         })
     })
 

@@ -404,13 +404,10 @@ pub fn status_preview(
         serde_json::json!(db.company_count()?),
     );
     map.insert("atsCount".to_string(), serde_json::json!(db.ats_count()?));
-    map.insert(
-        "jobCount".to_string(),
-        serde_json::json!(db.read_jobs()?.len()),
-    );
+    map.insert("jobCount".to_string(), serde_json::json!(db.job_count()?));
     map.insert(
         "recentJobCount".to_string(),
-        serde_json::json!(db.read_recent_jobs()?.len()),
+        serde_json::json!(db.recent_job_count()?),
     );
     map.insert(
         "parquetDir".to_string(),

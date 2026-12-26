@@ -606,6 +606,19 @@ impl Database {
             .collect())
     }
 
+    pub fn job_count(&self) -> Result<usize> {
+        let connection = self.connect()?;
+        let count: i64 = connection.query_row(schema::SELECT_JOBS_COUNT, [], |row| row.get(0))?;
+        Ok(count as usize)
+    }
+
+    pub fn recent_job_count(&self) -> Result<usize> {
+        let connection = self.connect()?;
+        let count: i64 =
+            connection.query_row(schema::SELECT_JOBS_RECENT_COUNT, [], |row| row.get(0))?;
+        Ok(count as usize)
+    }
+
     pub fn company_count(&self) -> Result<usize> {
         let connection = self.connect()?;
         let count: i64 =

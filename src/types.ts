@@ -167,6 +167,7 @@ export interface OpenatsProgress {
     ats?: string | null
     slug?: string | null
     error?: string | null
+    done?: boolean
 }
 
 export interface OpenatsPipelineSummary {

@@ -6,18 +6,21 @@ import { OpenApplyLockup } from './OpenApplyLogo'
 import { IconNavLinks, MOBILE_NAV_ITEMS } from './IconNavLinks'
 import { ThemeToggle } from './ThemeToggle'
 import { XIcon, MenuIcon } from './icons'
+import { CollectionStatusBar } from './CollectionStatusBar'
 
 interface PageHeaderProps {
     rightAction?: React.ReactNode
     /** Show the icon-nav (Companies / Jobs / Watchlists / etc.) on the right. Default true. */
     showNav?: boolean
+    /** Show the compact collection progress strip while a collection is running. Default true. */
+    showCollectionProgress?: boolean
 }
 
 const cn = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ')
 
 /* Page chrome — 1:1 with the landing/viewer HeaderIconNav, in the design
  * system's dark palette. The logo links home. */
-export function PageHeader({ rightAction, showNav = true }: PageHeaderProps) {
+export function PageHeader({ rightAction, showNav = true, showCollectionProgress = true }: PageHeaderProps) {
     const [menuOpen, setMenuOpen] = useState(false)
     const menuRef = useRef<HTMLDivElement>(null)
 
@@ -62,6 +65,8 @@ export function PageHeader({ rightAction, showNav = true }: PageHeaderProps) {
                     <ThemeToggle />
                 </div>
             </div>
+
+            {showCollectionProgress && <CollectionStatusBar />}
 
             {menuOpen && showNav && (
                 <>

@@ -11,6 +11,7 @@ import {
     verifyDiscoverySources,
 } from '@/lib/backend'
 import type { OpenatsPipelineSummary, OpenatsProgress, OpenatsStatus, SqliteTableRow } from '@/types'
+import { CollectionProgress } from './CollectionProgress'
 
 function errorMessage(error: unknown): string {
     if (typeof error === 'string') return error
@@ -42,6 +43,7 @@ export function OpenatsControls({
     const [activeCompanyIndex, setActiveCompanyIndex] = useState(-1)
     const [message, setMessage] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
+    const [collecting, setCollecting] = useState(false)
 
     const companyDirectory = useMemo(() => {
         const seen = new Set<string>()
@@ -142,20 +144,43 @@ export function OpenatsControls({
 
     useEffect(() => {
         void refresh()
+        let cancelled = false
         let unlisten: (() => void) | undefined
+        let statusTimer: ReturnType<typeof setTimeout> | null = null
         listen<OpenatsProgress>('openats-progress', (event) => {
-            setProgress(event.payload)
+            if (cancelled) return
+            const payload = event.payload
+            setProgress(payload)
+            if (payload.done) {
+                void refresh()
+                return
+            }
+            if (statusTimer === null) {
+                statusTimer = setTimeout(() => {
+                    statusTimer = null
+                    void refresh()
+                }, 1000)
+            }
         })
             .then((fn) => {
-                unlisten = fn
+                if (cancelled) fn()
+                else unlisten = fn
             })
             .catch(() => undefined)
-        return () => unlisten?.()
+        return () => {
+            cancelled = true
+            unlisten?.()
+            if (statusTimer !== null) clearTimeout(statusTimer)
+        }
     }, [refresh])
 
-    async function runAction(action: () => Promise<unknown>, label: string) {
+    async function runAction(action: () => Promise<unknown>, label: string, isCollection = false) {
         setBusy(true)
         setMessage(null)
+        if (isCollection) {
+            setCollecting(true)
+            setProgress(null)
+        }
         try {
             const result = await action()
             if (result && typeof result === 'object' && 'total_companies' in result) {
@@ -169,6 +194,7 @@ export function OpenatsControls({
             setMessage(errorMessage(error))
         } finally {
             setBusy(false)
+            if (isCollection) setCollecting(false)
         }
     }
 
@@ -197,7 +223,13 @@ export function OpenatsControls({
                 <button
                     type='button'
                     disabled={busy}
-                    onClick={() => runAction(() => collectAll({ concurrent: false, includeDescriptions: true }), 'Start data collection')}
+                    onClick={() =>
+                        runAction(
+                            () => collectAll({ concurrent: false, includeDescriptions: true }),
+                            'Start data collection',
+                            true,
+                        )
+                    }
                     className='rounded-md bg-[var(--ink)] px-3 py-1.5 text-xs font-semibold text-[var(--bg)] disabled:opacity-50'
                 >
                     Start data collection
@@ -271,6 +303,7 @@ export function OpenatsControls({
                         runAction(
                             () => collectCompany([selectedCompany.value], { concurrent: false }),
                             'Collect company',
+                            true,
                         )
                     }}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
@@ -311,12 +344,12 @@ export function OpenatsControls({
                 </button>
             </div>
 
-            {progress && (
-                <p className='mt-3 text-xs text-[var(--ink-soft)]'>
-                    {progress.processed}/{progress.total} companies · {progress.jobs_collected} jobs collected · {progress.failures}{' '}
-                    failures
-                    {progress.slug ? ` · ${progress.ats ?? ''} ${progress.slug}` : ''}
-                </p>
+            {(collecting || (progress && !progress.done)) && (
+                <CollectionProgress
+                    progress={progress}
+                    active={collecting || Boolean(progress && !progress.done)}
+                    className='mt-4'
+                />
             )}
             {summary && (
                 <p className='mt-2 text-xs text-[var(--ink-soft)]'>
