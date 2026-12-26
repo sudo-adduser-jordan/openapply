@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { IS_STATIC_PARQUET } from '@/lib/data-source'
 
 export function isExternalUrl(url: string): boolean {
     return /^https?:\/\//i.test(url)
@@ -6,6 +7,10 @@ export function isExternalUrl(url: string): boolean {
 
 export async function openExternalUrl(url: string): Promise<void> {
     if (!isExternalUrl(url)) return
+    if (IS_STATIC_PARQUET) {
+        window.open(url, '_blank', 'noopener,noreferrer')
+        return
+    }
     try {
         await invoke('open_external', { url })
     } catch {

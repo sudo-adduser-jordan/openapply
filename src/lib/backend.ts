@@ -7,15 +7,40 @@ import type {
     OpenatsStatus,
     OpenatsValidationSummary,
     OpenatsVerifySummary,
+    SqliteTableRow,
     WatchlistCategory,
 } from '@/types'
 
 export async function loadJobs(): Promise<JobMarker[]> {
+    if (import.meta.env.VITE_DATA_SOURCE === 'parquet') {
+        const { loadParquetJobs } = await import('@/lib/parquet-web')
+        return loadParquetJobs()
+    }
     return invoke<JobMarker[]>('load_jobs')
 }
 
 export async function loadWatchlists(): Promise<WatchlistCategory[]> {
+    if (import.meta.env.VITE_DATA_SOURCE === 'parquet') {
+        const { loadParquetWatchlists } = await import('@/lib/parquet-web')
+        return loadParquetWatchlists()
+    }
     return invoke<WatchlistCategory[]>('load_watchlists')
+}
+
+export async function loadCompanies(): Promise<SqliteTableRow[]> {
+    if (import.meta.env.VITE_DATA_SOURCE === 'parquet') {
+        const { loadParquetCompanies } = await import('@/lib/parquet-web')
+        return loadParquetCompanies()
+    }
+    return invoke<SqliteTableRow[]>('load_companies')
+}
+
+export async function loadAts(): Promise<SqliteTableRow[]> {
+    if (import.meta.env.VITE_DATA_SOURCE === 'parquet') {
+        const { loadParquetAts } = await import('@/lib/parquet-web')
+        return loadParquetAts()
+    }
+    return invoke<SqliteTableRow[]>('load_ats')
 }
 
 export async function getOpenatsStatus(): Promise<OpenatsStatus> {
@@ -76,8 +101,8 @@ export async function dumpOpenats(kind: string, args: string[] = []): Promise<Op
     return invoke<OpenatsDumpSummary>('openats_dump', { kind, args })
 }
 
-export async function loadOpenatsDatabase(): Promise<{ companies: number; watchlists: number }> {
-    return invoke<{ companies: number; watchlists: number }>('openats_load_database')
+export async function loadOpenatsDatabase(): Promise<{ companies: number; watchlists: number; ats: number }> {
+    return invoke<{ companies: number; watchlists: number; ats: number }>('openats_load_database')
 }
 
 export async function getOpenatsWatchlistTitles(): Promise<string[]> {

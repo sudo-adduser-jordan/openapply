@@ -4,6 +4,7 @@ coverage/
 target/
 .env
 .env.*
+!.env.github-pages
 *.tsbuildinfo
 .DS_Store
 src-tauri/gen/

@@ -1,6 +1,9 @@
+use std::collections::HashMap;
+
 use openats_core::database::Database;
 use openats_core::discovery::parse_jazzhr_feed;
 use openats_core::models::{AtsType, Job};
+use openats_core::parquet_io::write_string_table_parquet;
 use openats_core::utils::{infer_is_remote, normalize_job, parse_salary_range};
 
 #[test]
@@ -76,6 +79,88 @@ fn database_roundtrip_and_parquet_export() {
     let parsed = openats_core::parquet_io::jobs_from_parquet(&bytes).unwrap();
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].global_id, job.global_id);
+}
+
+#[test]
+fn seeds_companies_watchlists_and_ats_without_jobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(dir.path().join("openats.db"));
+    db.initialize().unwrap();
+
+    let companies_path = dir.path().join("companies.parquet");
+    let companies_columns = vec!["ats", "name", "slug", "url"]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let company_rows = vec![HashMap::from([
+        ("ats".to_string(), Some("greenhouse".to_string())),
+        ("name".to_string(), Some("Acme".to_string())),
+        ("slug".to_string(), Some("acme".to_string())),
+        ("url".to_string(), Some("https://acme.test".to_string())),
+    ])];
+    write_string_table_parquet(&companies_path, &companies_columns, &company_rows).unwrap();
+    db.load_companies_from_parquet(&companies_path).unwrap();
+    assert_eq!(db.company_count().unwrap(), 1);
+
+    let ats_path = dir.path().join("ats.parquet");
+    let ats_columns = vec!["ats", "name", "slug", "url", "raw"]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let ats_rows = vec![HashMap::from([
+        ("ats".to_string(), Some("greenhouse".to_string())),
+        ("name".to_string(), Some("Greenhouse".to_string())),
+        ("slug".to_string(), Some("greenhouse".to_string())),
+        (
+            "url".to_string(),
+            Some("https://greenhouse.test".to_string()),
+        ),
+        ("raw".to_string(), Some("{}".to_string())),
+    ])];
+    write_string_table_parquet(&ats_path, &ats_columns, &ats_rows).unwrap();
+    let ats_bytes = std::fs::read(&ats_path).unwrap();
+    assert_eq!(db.load_ats_bytes(&ats_bytes).unwrap(), 1);
+    assert_eq!(db.ats_count().unwrap(), 1);
+    assert_eq!(db.read_tables("ats").unwrap().len(), 1);
+
+    let watchlists_dir = dir.path().join("watchlists");
+    std::fs::create_dir_all(&watchlists_dir).unwrap();
+    let watchlist_path = watchlists_dir.join("500.parquet");
+    let watchlist_columns = vec!["name", "company_slug", "ats_id", "ats_type", "ats"]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let watchlist_rows = vec![HashMap::from([
+        ("name".to_string(), Some("Acme".to_string())),
+        ("company_slug".to_string(), Some("acme".to_string())),
+        ("ats_id".to_string(), Some("greenhouse".to_string())),
+        ("ats_type".to_string(), Some("greenhouse".to_string())),
+        ("ats".to_string(), Some("greenhouse".to_string())),
+    ])];
+    write_string_table_parquet(&watchlist_path, &watchlist_columns, &watchlist_rows).unwrap();
+    assert_eq!(db.load_watchlists_dir(&watchlists_dir).unwrap(), 1);
+    assert_eq!(db.watchlist_count().unwrap(), 1);
+
+    assert_eq!(db.read_jobs().unwrap().len(), 0);
+    assert_eq!(db.read_recent_jobs().unwrap().len(), 0);
+    assert_eq!(db.get_meta("seed_version").unwrap(), None);
+    db.set_meta("seed_version", "1").unwrap();
+    assert_eq!(db.get_meta("seed_version").unwrap().as_deref(), Some("1"));
+}
+
+#[test]
+fn rejects_empty_ats_seed_parquet() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(dir.path().join("openats.db"));
+    db.initialize().unwrap();
+    let ats_path = dir.path().join("ats.parquet");
+    let columns = vec!["ats", "name", "slug", "url", "raw"]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    write_string_table_parquet(&ats_path, &columns, &[]).unwrap();
+    let bytes = std::fs::read(&ats_path).unwrap();
+    assert!(db.load_ats_bytes(&bytes).is_err());
 }
 
 #[test]

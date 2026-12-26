@@ -1,11 +1,8 @@
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use openapply_core::datasets::{
-    load_companies_parquet, load_jobs as load_jobs_from_cache,
-    load_watchlist_parquet as load_watchlist_from_cache,
-    load_watchlists as load_watchlists_from_cache,
-};
+use openapply_core::datasets::{load_ats_parquet, load_companies_parquet, load_watchlist_parquet};
 use openapply_core::models::{JobMarker, WatchlistCategory, WatchlistCompany};
 use openats_core::database::Database;
 use openats_core::error::AppError;
@@ -61,27 +58,63 @@ fn parquet_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-async fn seed_openats(app: &AppHandle) {
-    let Ok(db) = openats_db(app) else {
-        return;
-    };
-    if db.company_count().unwrap_or(0) == 0 {
-        if let Ok(cache) = cache_dir(app) {
-            if let Ok(bytes) = load_companies_parquet(&cache).await {
-                let _ = db.load_companies_bytes(&bytes);
-            }
-            if let Ok(parquet_root) = parquet_dir(app) {
-                let watchlist_dir = parquet_root.join("watchlists");
-                let _ = std::fs::create_dir_all(&watchlist_dir);
-                for id in ["500", "1000", "2000"] {
-                    if let Ok(Some(bytes)) = load_watchlist_from_cache(&cache, id).await {
-                        let _ = std::fs::write(watchlist_dir.join(format!("{id}.parquet")), bytes);
-                    }
-                }
-                let _ = db.load_watchlists_dir(&watchlist_dir);
-            }
+const SEED_VERSION: &str = "1";
+
+fn seed_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+async fn seed_openats(app: &AppHandle, force: bool) -> Result<(usize, usize, usize), String> {
+    let _guard = seed_lock().lock().await;
+    let db = openats_db(app)?;
+    if !force
+        && db
+            .get_meta("seed_version")
+            .map_err(|error| error.to_string())?
+            .as_deref()
+            == Some(SEED_VERSION)
+    {
+        let companies = db.company_count().map_err(|error| error.to_string())?;
+        let watchlists = db.watchlist_count().map_err(|error| error.to_string())?;
+        let ats = db.ats_count().map_err(|error| error.to_string())?;
+        return Ok((companies, watchlists, ats));
+    }
+    let cache = cache_dir(app)?;
+    let companies_bytes = load_companies_parquet(&cache)
+        .await
+        .map_err(|error| error.to_string())?;
+    let ats_bytes = load_ats_parquet(&cache)
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut watchlist_sources = Vec::new();
+    for id in ["500", "1000", "2000"] {
+        if let Some(bytes) = load_watchlist_parquet(&cache, id)
+            .await
+            .map_err(|error| error.to_string())?
+        {
+            watchlist_sources.push((id.to_string(), bytes));
         }
     }
+    if watchlist_sources.is_empty() {
+        return Err("no watchlist seed parquet files are available".to_string());
+    }
+    db.load_companies_bytes(&companies_bytes)
+        .map_err(|error| error.to_string())?;
+    db.load_watchlists_bytes(&watchlist_sources)
+        .map_err(|error| error.to_string())?;
+    db.load_ats_bytes(&ats_bytes)
+        .map_err(|error| error.to_string())?;
+    db.set_meta("seed_version", SEED_VERSION)
+        .map_err(|error| error.to_string())?;
+    let companies = db.company_count().map_err(|error| error.to_string())?;
+    let watchlists = db.watchlist_count().map_err(|error| error.to_string())?;
+    let ats = db.ats_count().map_err(|error| error.to_string())?;
+    Ok((companies, watchlists, ats))
+}
+
+async fn ensure_seeded(app: &AppHandle) -> Result<(), String> {
+    seed_openats(app, false).await.map(|_| ())
 }
 
 fn job_to_marker(job: Job) -> JobMarker {
@@ -117,63 +150,64 @@ fn job_to_marker(job: Job) -> JobMarker {
 
 #[tauri::command]
 async fn load_jobs(app: AppHandle) -> Result<Vec<JobMarker>, String> {
-    if let Ok(db) = openats_db(&app) {
-        if db.read_jobs().map(|jobs| !jobs.is_empty()).unwrap_or(false) {
-            let jobs = db.read_jobs().map_err(|error| error.to_string())?;
-            return Ok(jobs.into_iter().map(job_to_marker).collect());
-        }
-    }
-    seed_openats(&app).await;
-    let cache_dir = cache_dir(&app)?;
-    load_jobs_from_cache(&cache_dir)
-        .await
-        .map_err(|error| error.to_string())
+    ensure_seeded(&app).await?;
+    let db = openats_db(&app)?;
+    let jobs = db.read_jobs().map_err(|error| error.to_string())?;
+    Ok(jobs.into_iter().map(job_to_marker).collect())
 }
 
 #[tauri::command]
 async fn load_watchlists(app: AppHandle) -> Result<Vec<WatchlistCategory>, String> {
-    if let Ok(db) = openats_db(&app) {
-        let rows = db.read_watchlists(None).unwrap_or_default();
-        if !rows.is_empty() {
-            let mut by_source: std::collections::BTreeMap<String, Vec<WatchlistCompany>> =
-                std::collections::BTreeMap::new();
-            for row in rows {
-                let source = row.get("watchlist").cloned().unwrap_or_default();
-                by_source.entry(source).or_default().push(WatchlistCompany {
-                    name: row.get("company_name").cloned().unwrap_or_default(),
-                    slug: row.get("company_slug").cloned().unwrap_or_default(),
-                    ats: row.get("ats").cloned().unwrap_or_default(),
-                });
-            }
-            if !by_source.is_empty() {
-                let mut categories = Vec::new();
-                for (id, companies) in by_source {
-                    if companies.is_empty() {
-                        continue;
-                    }
-                    let total_jobs = companies.len();
-                    categories.push(WatchlistCategory {
-                        description: format!("{id} companies"),
-                        source: format!("watchlists/{id}.parquet"),
-                        name: id.clone(),
-                        id,
-                        companies,
-                        total_jobs,
-                    });
-                }
-                return Ok(categories);
-            }
-        }
+    ensure_seeded(&app).await?;
+    let db = openats_db(&app)?;
+    let rows = db
+        .read_watchlists(None)
+        .map_err(|error| error.to_string())?;
+    let mut by_source: BTreeMap<String, Vec<WatchlistCompany>> = BTreeMap::new();
+    for row in rows {
+        let source = row.get("watchlist").cloned().unwrap_or_default();
+        by_source.entry(source).or_default().push(WatchlistCompany {
+            name: row.get("company_name").cloned().unwrap_or_default(),
+            slug: row.get("company_slug").cloned().unwrap_or_default(),
+            ats: row.get("ats").cloned().unwrap_or_default(),
+        });
     }
-    seed_openats(&app).await;
-    let cache_dir = cache_dir(&app)?;
-    load_watchlists_from_cache(&cache_dir)
-        .await
+    let categories = by_source
+        .into_iter()
+        .filter(|(_, companies)| !companies.is_empty())
+        .map(|(id, companies)| {
+            let total_jobs = companies.len();
+            WatchlistCategory {
+                description: format!("{id} companies"),
+                source: format!("watchlists/{id}.parquet"),
+                name: id.clone(),
+                id,
+                companies,
+                total_jobs,
+            }
+        })
+        .collect();
+    Ok(categories)
+}
+
+#[tauri::command]
+async fn load_companies(app: AppHandle) -> Result<Vec<HashMap<String, Option<String>>>, String> {
+    ensure_seeded(&app).await?;
+    let db = openats_db(&app)?;
+    db.read_tables("companies")
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
+async fn load_ats(app: AppHandle) -> Result<Vec<HashMap<String, Option<String>>>, String> {
+    ensure_seeded(&app).await?;
+    let db = openats_db(&app)?;
+    db.read_tables("ats").map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn openats_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    ensure_seeded(&app).await?;
     let db = openats_db(&app)?;
     let parquet = parquet_dir(&app)?;
     let preview = operations::status_preview(&db, &parquet).map_err(|e| e.to_string())?;
@@ -463,41 +497,20 @@ async fn openats_dump(
 
 #[tauri::command]
 async fn openats_load_database(app: AppHandle) -> Result<serde_json::Value, String> {
-    let db = openats_db(&app)?;
-    let cache = cache_dir(&app)?;
-    let parquet = parquet_dir(&app)?;
-    let companies = load_companies_parquet(&cache)
-        .await
-        .map_err(|error| error.to_string())?;
-    let company_count = db
-        .load_companies_bytes(&companies)
-        .map_err(|error| error.to_string())?;
-    let watchlists_dir = parquet.join("watchlists");
-    std::fs::create_dir_all(&watchlists_dir).map_err(|error| error.to_string())?;
-    for id in ["500", "1000", "2000"] {
-        if let Ok(Some(bytes)) = load_watchlist_from_cache(&cache, id).await {
-            std::fs::write(watchlists_dir.join(format!("{id}.parquet")), bytes)
-                .map_err(|error| error.to_string())?;
-        }
-    }
-    let watchlist_count = db
-        .load_watchlists_dir(&watchlists_dir)
-        .map_err(|error| error.to_string())?;
+    let (companies, watchlists, ats) = seed_openats(&app, true).await?;
     Ok(serde_json::json!({
-        "companies": company_count,
-        "watchlists": watchlist_count,
+        "companies": companies,
+        "watchlists": watchlists,
+        "ats": ats,
     }))
 }
 
 #[tauri::command]
 async fn openats_watchlist_titles(app: AppHandle) -> Result<Vec<String>, String> {
+    ensure_seeded(&app).await?;
     let db = openats_db(&app)?;
-    let mut sources = db.read_watchlist_sources().map_err(|e| e.to_string())?;
-    if sources.is_empty() {
-        let parquet = parquet_dir(&app)?;
-        sources = operations::list_watchlist_titles(&parquet).map_err(|e| e.to_string())?;
-    }
-    Ok(sources)
+    db.read_watchlist_sources()
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -529,6 +542,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_jobs,
             load_watchlists,
+            load_companies,
+            load_ats,
             openats_status,
             openats_list_ats,
             openats_discoverers,

@@ -24,6 +24,7 @@ const MAX_DATASET_BYTES: usize = 128 * 1024 * 1024;
 enum Dataset {
     Jobs,
     Companies,
+    Ats,
     Watchlist500,
     Watchlist1000,
     Watchlist2000,
@@ -34,6 +35,7 @@ impl Dataset {
         match self {
             Dataset::Jobs => "jobs_recent",
             Dataset::Companies => "companies",
+            Dataset::Ats => "ats",
             Dataset::Watchlist500 => "watchlist_500",
             Dataset::Watchlist1000 => "watchlist_1000",
             Dataset::Watchlist2000 => "watchlist_2000",
@@ -44,6 +46,7 @@ impl Dataset {
         let path = match self {
             Dataset::Jobs => "jobs_recent.parquet",
             Dataset::Companies => "companies.parquet",
+            Dataset::Ats => "ats.parquet",
             Dataset::Watchlist500 => "watchlists/500.parquet",
             Dataset::Watchlist1000 => "watchlists/1000.parquet",
             Dataset::Watchlist2000 => "watchlists/2000.parquet",
@@ -253,6 +256,10 @@ pub async fn load_jobs(cache_dir: &Path) -> Result<Vec<JobMarker>, AppError> {
 
 pub async fn load_companies_parquet(cache_dir: &Path) -> Result<Vec<u8>, AppError> {
     load_dataset_bytes(Dataset::Companies, require_cache_dir(cache_dir)?).await
+}
+
+pub async fn load_ats_parquet(cache_dir: &Path) -> Result<Vec<u8>, AppError> {
+    load_dataset_bytes(Dataset::Ats, require_cache_dir(cache_dir)?).await
 }
 
 pub async fn load_watchlist_parquet(

@@ -403,6 +403,7 @@ pub fn status_preview(
         "companyCount".to_string(),
         serde_json::json!(db.company_count()?),
     );
+    map.insert("atsCount".to_string(), serde_json::json!(db.ats_count()?));
     map.insert(
         "jobCount".to_string(),
         serde_json::json!(db.read_jobs()?.len()),

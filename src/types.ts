@@ -32,6 +32,8 @@ export interface ArrowTable {
     toArray(): Record<string, unknown>[]
 }
 
+export type SqliteTableRow = Record<string, string | null>
+
 export interface WatchlistCompany {
     name: string
     slug: string
@@ -147,6 +149,7 @@ export interface OpenatsAtsStatus {
 export interface OpenatsStatus {
     preview: {
         companyCount: number
+        atsCount: number
         jobCount: number
         recentJobCount: number
         parquetDir: string

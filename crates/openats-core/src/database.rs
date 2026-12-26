@@ -51,6 +51,9 @@ impl Database {
         ] {
             let _ = connection.execute_batch(pragma);
         }
+        connection.execute_batch(schema::CREATE_APP_META_TABLE)?;
+        connection.execute_batch(schema::CREATE_ATS_TABLE)?;
+        connection.execute_batch(schema::CREATE_INDEX_ATS_ATS)?;
         connection.execute_batch(schema::CREATE_COMPANIES_TABLE)?;
         let existing: Vec<String> = connection
             .prepare(schema::PRAGMA_TABLE_INFO_COMPANIES)?
@@ -155,7 +158,7 @@ impl Database {
     }
 
     pub fn read_tables(&self, table: &str) -> Result<Vec<HashMap<String, Option<String>>>> {
-        let allowed = ["companies", "jobs", "jobs_recent", "watchlists"];
+        let allowed = ["ats", "companies", "jobs", "jobs_recent", "watchlists"];
         if !allowed.contains(&table) {
             return Err(AppError::InvalidInput(format!("unknown table {table}")));
         }
@@ -267,24 +270,79 @@ impl Database {
         Ok(count)
     }
 
+    pub fn load_ats_bytes(&self, bytes: &[u8]) -> Result<usize> {
+        let (columns, rows) = read_parquet_rows(bytes)?;
+        if rows.is_empty() {
+            return Err(AppError::InvalidInput(
+                "ats seed parquet contains no rows".to_string(),
+            ));
+        }
+        let allowed = ["ats", "name", "slug", "url", "raw"];
+        let selected: Vec<(usize, &str)> = columns
+            .iter()
+            .enumerate()
+            .filter_map(|(index, column)| {
+                allowed
+                    .iter()
+                    .find(|name| **name == column.as_str())
+                    .map(|name| (index, *name))
+            })
+            .collect();
+        if selected.is_empty() {
+            return Err(AppError::InvalidInput(
+                "ats seed parquet has no recognized columns".to_string(),
+            ));
+        }
+        let mut connection = self.connect()?;
+        connection.execute_batch(schema::DELETE_ATS)?;
+        let transaction = connection.transaction()?;
+        {
+            let column_names = selected
+                .iter()
+                .map(|(_, name)| *name)
+                .collect::<Vec<_>>()
+                .join(",");
+            let placeholders = vec!["?"; selected.len()].join(",");
+            let sql = format!("INSERT INTO ats ({column_names}) VALUES ({placeholders})");
+            let mut statement = transaction.prepare(&sql)?;
+            for row in &rows {
+                let values: Vec<Option<String>> = selected
+                    .iter()
+                    .map(|(index, _)| row.get(*index).cloned().flatten())
+                    .collect();
+                statement.execute(rusqlite::params_from_iter(values))?;
+            }
+        }
+        transaction.commit()?;
+        Ok(rows.len())
+    }
+
     pub fn load_watchlists_dir(&self, directory: &Path) -> Result<usize> {
-        let connection = self.connect()?;
-        connection.execute_batch(schema::CLEAR_WATCHLISTS)?;
-        let mut total = 0;
         let mut paths: Vec<PathBuf> = std::fs::read_dir(directory)?
             .filter_map(std::result::Result::ok)
             .map(|entry| entry.path())
             .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("parquet"))
             .collect();
         paths.sort();
+        let mut sources = Vec::new();
         for path in paths {
             let source = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .unwrap_or_default()
                 .to_string();
-            let bytes = std::fs::read(&path)?;
-            let (columns, rows) = read_parquet_rows(&bytes)?;
+            sources.push((source, std::fs::read(path)?));
+        }
+        self.load_watchlists_bytes(&sources)
+    }
+
+    pub fn load_watchlists_bytes(&self, sources: &[(String, Vec<u8>)]) -> Result<usize> {
+        let mut connection = self.connect()?;
+        connection.execute_batch(schema::CLEAR_WATCHLISTS)?;
+        let transaction = connection.transaction()?;
+        let mut total = 0;
+        for (source, bytes) in sources {
+            let (columns, rows) = read_parquet_rows(bytes)?;
             let Some(name_index) = columns.iter().position(|column| column == "name") else {
                 continue;
             };
@@ -292,15 +350,18 @@ impl Database {
                 let Some(Some(name)) = row.get(name_index) else {
                     continue;
                 };
-                let mut statement = connection.prepare(schema::SELECT_COMPANIES_BY_NAME)?;
-                let matches: Vec<(String, String, String)> = statement
-                    .query_map(params![name], |row| {
-                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                    })?
-                    .filter_map(std::result::Result::ok)
-                    .collect();
+                let matches: Vec<(String, String, String)> = {
+                    let mut statement = transaction.prepare(schema::SELECT_COMPANIES_BY_NAME)?;
+                    let rows = statement
+                        .query_map(params![name], |row| {
+                            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                        })?
+                        .filter_map(std::result::Result::ok)
+                        .collect();
+                    rows
+                };
                 for (ats, company_name, slug) in matches {
-                    connection.execute(
+                    transaction.execute(
                         schema::INSERT_WATCHLIST,
                         params![ats, company_name, slug, source],
                     )?;
@@ -308,6 +369,7 @@ impl Database {
                 }
             }
         }
+        transaction.commit()?;
         Ok(total)
     }
 
@@ -540,6 +602,35 @@ impl Database {
         let count: i64 =
             connection.query_row(schema::SELECT_COMPANIES_COUNT, [], |row| row.get(0))?;
         Ok(count as usize)
+    }
+
+    pub fn ats_count(&self) -> Result<usize> {
+        let connection = self.connect()?;
+        let count: i64 = connection.query_row(schema::SELECT_ATS_COUNT, [], |row| row.get(0))?;
+        Ok(count as usize)
+    }
+
+    pub fn watchlist_count(&self) -> Result<usize> {
+        let connection = self.connect()?;
+        let count: i64 =
+            connection.query_row(schema::SELECT_WATCHLISTS_COUNT, [], |row| row.get(0))?;
+        Ok(count as usize)
+    }
+
+    pub fn get_meta(&self, key: &str) -> Result<Option<String>> {
+        let connection = self.connect()?;
+        let mut statement = connection.prepare(schema::SELECT_APP_META)?;
+        let mut rows = statement.query(params![key])?;
+        match rows.next()? {
+            Some(row) => Ok(Some(row.get(0)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
+        let connection = self.connect()?;
+        connection.execute(schema::UPSERT_APP_META, params![key, value])?;
+        Ok(())
     }
 }
 

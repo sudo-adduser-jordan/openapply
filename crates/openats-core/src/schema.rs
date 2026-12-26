@@ -1,5 +1,22 @@
 // Auto-ported SQL constants from openats database.py
 pub const CLEAR_WATCHLISTS: &str = r####"DELETE FROM watchlists"####;
+pub const CREATE_APP_META_TABLE: &str = r####"
+CREATE TABLE IF NOT EXISTS app_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+)
+"####;
+pub const CREATE_ATS_TABLE: &str = r####"
+CREATE TABLE IF NOT EXISTS ats (
+    ats TEXT,
+    name TEXT,
+    slug TEXT,
+    url TEXT,
+    raw TEXT
+)
+"####;
+pub const CREATE_INDEX_ATS_ATS: &str =
+    r####"CREATE INDEX IF NOT EXISTS idx_ats_ats ON ats(ats)"####;
 pub const CREATE_COMPANIES_TABLE: &str = r####"
 CREATE TABLE IF NOT EXISTS companies (
     ats TEXT,
@@ -763,6 +780,7 @@ CREATE TABLE IF NOT EXISTS watchlists (
 )
 "####;
 pub const DATABASE_PATH: &str = r####"data/database.db"####;
+pub const DELETE_ATS: &str = r####"DELETE FROM ats"####;
 pub const DELETE_COMPANIES: &str = r####"DELETE FROM companies"####;
 pub const DELETE_JOBS: &str = r####"DELETE FROM jobs"####;
 pub const DELETE_JOBS_BATCH_TEMPLATE: &str = r####"DELETE FROM jobs WHERE global_id IN ({})"####;
@@ -871,6 +889,9 @@ pub const PRAGMA_TABLE_INFO_JOBS_RECENT: &str = r####"PRAGMA table_info(jobs_rec
 pub const PRAGMA_TABLE_INFO_TEMPLATE: &str = r####"PRAGMA table_info("{table_name}")"####;
 pub const PRAGMA_TEMP_STORE: &str = r####"PRAGMA temp_store = MEMORY"####;
 pub const SELECT_ALL_COMPANIES: &str = r####"SELECT * FROM companies"####;
+pub const SELECT_APP_META: &str = r####"SELECT value FROM app_meta WHERE key = ?"####;
+pub const SELECT_ATS: &str = r####"SELECT * FROM ats ORDER BY ats"####;
+pub const SELECT_ATS_COUNT: &str = r####"SELECT COUNT(*) FROM ats"####;
 pub const SELECT_ALL_FROM_TABLE_TEMPLATE: &str = r####"SELECT * FROM "{table_name}""####;
 pub const SELECT_COMPANIES_ATS: &str = r####"SELECT ats, name, slug, url FROM companies"####;
 pub const SELECT_COMPANIES_BY_NAME: &str =
@@ -901,7 +922,7 @@ pub const SELECT_JOBS_SINCE_TEMPLATE: &str =
     r####"SELECT {columns} FROM "{table}" WHERE posted_at >= ?"####;
 pub const SELECT_JOBS_SINCE_THIN_TEMPLATE: &str =
     r####"SELECT {columns} FROM "{table}" WHERE posted_at >= ? ORDER BY posted_at DESC"####;
-pub const SELECT_NON_STANDARD_TABLES: &str = r####"SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('companies', 'jobs', 'watchlists', 'jobs_recent', 'sqlite_sequence')"####;
+pub const SELECT_NON_STANDARD_TABLES: &str = r####"SELECT name FROM sqlite_master WHERE type='table' AND name NOT IN ('companies', 'jobs', 'watchlists', 'jobs_recent', 'ats', 'app_meta', 'sqlite_sequence')"####;
 pub const SELECT_UNWATCHED_COMPANIES_COUNT: &str = r####"SELECT COUNT(*) FROM companies c WHERE NOT EXISTS (SELECT 1 FROM watchlists w WHERE w.ats = c.ats AND w.company_slug = c.slug)"####;
 pub const SELECT_WATCHLISTS: &str = r####"SELECT * FROM watchlists ORDER BY created_at DESC"####;
 pub const SELECT_WATCHLISTS_BY_SOURCE: &str =
@@ -909,6 +930,7 @@ pub const SELECT_WATCHLISTS_BY_SOURCE: &str =
 pub const SELECT_WATCHLISTS_COUNT: &str = r####"SELECT COUNT(*) FROM watchlists"####;
 pub const SELECT_WATCHLIST_CHECK: &str =
     r####"SELECT COUNT(*) FROM watchlists WHERE ats = ? AND company_slug = ?"####;
+pub const UPSERT_APP_META: &str = r####"INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"####;
 pub const SOFTWARE_LEANING_MATCH: &str = r####"
     AND (
         "title" LIKE '%software%'
