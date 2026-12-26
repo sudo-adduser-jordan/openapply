@@ -10,7 +10,6 @@ vi.mock('@/lib/backend', () => ({
     cancelOpenatsCollection: vi.fn(),
     collectAll: vi.fn(),
     collectCompany: vi.fn(),
-    discoverCompanies: vi.fn(),
     dumpOpenats: vi.fn(),
     getOpenatsStatus: vi.fn().mockResolvedValue({
         preview: {

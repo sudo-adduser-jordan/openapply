@@ -1,7 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import type {
     JobMarker,
-    OpenatsDiscoverSummary,
     OpenatsDumpSummary,
     OpenatsPipelineSummary,
     OpenatsStatus,
@@ -79,10 +78,6 @@ export async function collectWatchlist(
 
 export async function cancelOpenatsCollection(): Promise<boolean> {
     return invoke<boolean>('openats_cancel')
-}
-
-export async function discoverCompanies(ats: string | null = null, dryRun = false): Promise<OpenatsDiscoverSummary> {
-    return invoke<OpenatsDiscoverSummary>('openats_discover', { ats, dryRun })
 }
 
 export async function verifyDiscoverySources(offline = false, verbose = false): Promise<OpenatsVerifySummary> {

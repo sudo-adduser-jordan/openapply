@@ -4,7 +4,6 @@ import {
     cancelOpenatsCollection,
     collectAll,
     collectCompany,
-    discoverCompanies,
     dumpOpenats,
     getOpenatsStatus,
     loadOpenatsDatabase,
@@ -109,14 +108,6 @@ export function OpenatsControls() {
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
                     Collect company
-                </button>
-                <button
-                    type='button'
-                    disabled={busy}
-                    onClick={() => runAction(() => discoverCompanies(null, true), 'Discover')}
-                    className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
-                >
-                    Discover
                 </button>
                 <button
                     type='button'

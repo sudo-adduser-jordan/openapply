@@ -397,18 +397,6 @@ async fn openats_cancel(state: State<'_, OpenatsState>) -> Result<bool, String> 
 }
 
 #[tauri::command]
-async fn openats_discover(
-    app: AppHandle,
-    ats: Option<String>,
-    dry_run: Option<bool>,
-) -> Result<operations::DiscoverSummary, String> {
-    let db = openats_db(&app)?;
-    operations::discover(&db, ats.as_deref(), dry_run.unwrap_or(false))
-        .await
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
 async fn openats_discover_verify(
     offline: Option<bool>,
     verbose: Option<bool>,
@@ -552,7 +540,6 @@ pub fn run() {
             openats_collect_ats,
             openats_collect_watchlist,
             openats_cancel,
-            openats_discover,
             openats_discover_verify,
             openats_validate_jobs,
             openats_validate_companies,

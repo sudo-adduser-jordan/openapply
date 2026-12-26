@@ -183,12 +183,6 @@ export interface OpenatsDumpSummary {
     path?: string | null
 }
 
-export interface OpenatsDiscoverSummary {
-    companies: Array<{ slug: string; name: string; ats: string }>
-    count: number
-    dry_run: boolean
-}
-
 export interface OpenatsValidationSummary {
     passed: number
     failed: number
