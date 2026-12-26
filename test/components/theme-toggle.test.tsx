@@ -26,29 +26,25 @@ beforeEach(() => {
 })
 
 describe('ThemeToggle', () => {
-    it('renders both light and dark buttons', () => {
-        render(<ThemeToggle />)
-        expect(screen.getByText('Light')).toBeInTheDocument()
-        expect(screen.getByText('Dark')).toBeInTheDocument()
+    it('renders one icon button for the current theme', () => {
+        const { container } = render(<ThemeToggle />)
+        expect(screen.getByRole('button', { name: 'Switch to light theme' })).toBeInTheDocument()
+        expect(container.querySelectorAll('svg')).toHaveLength(1)
     })
 
-    it('defaults to dark theme', () => {
-        render(<ThemeToggle />)
-        const darkButton = screen.getByText('Dark')
-        expect(darkButton).toBeInTheDocument()
-    })
-
-    it('switches to light theme on light button click', () => {
-        render(<ThemeToggle />)
-        fireEvent.click(screen.getByText('Light'))
+    it('switches to light theme and persists it', () => {
+        const { container } = render(<ThemeToggle />)
+        fireEvent.click(screen.getByRole('button', { name: 'Switch to light theme' }))
         expect(document.documentElement.getAttribute('data-theme')).toBe('light')
         expect(localStorage.getItem('theme')).toBe('light')
+        expect(screen.getByRole('button', { name: 'Switch to dark theme' })).toBeInTheDocument()
+        expect(container.querySelectorAll('svg')).toHaveLength(1)
     })
 
-    it('switches to dark theme on dark button click', () => {
+    it('switches back to dark theme', () => {
         render(<ThemeToggle />)
-        fireEvent.click(screen.getByText('Light'))
-        fireEvent.click(screen.getByText('Dark'))
+        fireEvent.click(screen.getByRole('button', { name: 'Switch to light theme' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Switch to dark theme' }))
         expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
         expect(localStorage.getItem('theme')).toBe('dark')
     })

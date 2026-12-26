@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import { Checkmark, Bookmark, GithubIcon, Database } from './icons'
+import { Checkmark, Bookmark, Database } from './icons'
 
 const SITE = {
     name: 'OpenApply',
@@ -71,8 +71,18 @@ export const MOBILE_NAV_ITEMS: NavItem[] = [
 ]
 
 export const FOOTER_NAV_ITEMS: NavItem[] = [
-    { label: 'Data', href: SITE.dataUrl, internal: true, icon: Database, ...VIOLET_ITEM },
-    { label: 'GitHub', href: SITE.githubMapUrl, internal: false, icon: GithubIcon, ...INK_ITEM },
+    {
+        label: 'Data',
+        href: SITE.dataUrl,
+        internal: true,
+        hoverClass: 'hover:bg-[color:var(--violet-tint)] hover:text-[color:var(--violet-deep)]',
+    },
+    {
+        label: 'GitHub',
+        href: SITE.githubMapUrl,
+        internal: false,
+        hoverClass: 'hover:bg-[var(--paper-3)] hover:text-[var(--ink)]',
+    },
 ]
 
 const NAV_LINK_CLASS =

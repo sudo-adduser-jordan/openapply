@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 import { Link } from 'react-router'
 import { OpenApplyLockup } from './OpenApplyLogo'
 import { IconNavLinks, MOBILE_NAV_ITEMS } from './IconNavLinks'
+import { ThemeToggle } from './ThemeToggle'
 import { XIcon, MenuIcon } from './icons'
 
 interface PageHeaderProps {
@@ -58,6 +59,7 @@ export function PageHeader({ rightAction, showNav = true }: PageHeaderProps) {
                             {menuOpen ? <XIcon width={20} height={20} /> : <MenuIcon width={20} height={20} />}
                         </button>
                     )}
+                    <ThemeToggle />
                 </div>
             </div>
 
