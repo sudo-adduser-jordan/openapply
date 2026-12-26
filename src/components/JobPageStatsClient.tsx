@@ -1,5 +1,6 @@
 'use client'
 
+import { IS_STATIC_PARQUET } from '@/lib/data-source'
 import { TimeAgo } from './TimeAgo'
 
 interface JobPageStatsClientProps {
@@ -35,13 +36,17 @@ export function JobPageStatsClient({ stats }: JobPageStatsClientProps) {
                 style={{ background: 'var(--c-amber)' }}
             />
             {stats.ats_count} ats
-            <span className='mx-2 align-middle'>·</span>
-            <span
-                aria-hidden='true'
-                className='inline-block mr-1 size-1.5 rounded-full align-middle'
-                style={{ background: 'var(--c-emerald)' }}
-            />
-            24h
+            {IS_STATIC_PARQUET && (
+                <>
+                    <span className='mx-2 align-middle'>·</span>
+                    <span
+                        aria-hidden='true'
+                        className='inline-block mr-1 size-1.5 rounded-full align-middle'
+                        style={{ background: 'var(--c-emerald)' }}
+                    />
+                    24h
+                </>
+            )}
             <span className='mx-2 align-middle'>·</span>
             Updated {stats.updated_at ? <TimeAgo iso={stats.updated_at} /> : 'recently'}
         </>
