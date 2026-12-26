@@ -18,7 +18,7 @@ export const OpenApplyLockup = ({ size = 20 }: { size?: number }) => (
             className='text-lg font-normal tracking-tight text-[color:var(--ink)]'
             style={{ fontFamily: 'var(--font-fredoka), ui-sans-serif, system-ui, sans-serif' }}
         >
-            OpenApply
+            Open Apply
         </span>
     </span>
 )
