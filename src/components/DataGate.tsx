@@ -14,11 +14,11 @@ export function DataState({ loading, error, onRetry }: { loading: boolean; error
                             aria-hidden='true'
                             className='size-6 animate-spin rounded-full border-2 border-[var(--line-strong)] border-t-[var(--brand)]'
                         />
-                        <p className='text-sm text-[var(--ink-mute)]'>Loading job data…</p>
+                        <p className='text-sm text-[var(--ink-mute)]'>Loading data…</p>
                     </div>
                 ) : (
                     <div role='alert' className='w-full max-w-md text-center'>
-                        <h1 className='text-xl font-semibold text-[var(--ink)]'>Couldn&apos;t load job data</h1>
+                        <h1 className='text-xl font-semibold text-[var(--ink)]'>Couldn&apos;t load data</h1>
                         <p className='mt-2 text-sm text-[var(--ink-mute)]'>
                             {error ?? 'The data service did not respond. Check your connection and try again.'}
                         </p>
@@ -62,4 +62,26 @@ export function JobsAndWatchlistsGate({
         return <DataState loading={watchlists.loading} error={watchlists.error} onRetry={watchlists.retry} />
     }
     return children(jobs.data, watchlists.data)
+}
+
+export function ManifestGate({
+    children,
+}: {
+    children: (
+        jobs: import('@/types').JobMarker[],
+        watchlists: import('@/types').WatchlistCategory[],
+        companies: import('@/types').SqliteTableRow[],
+        ats: import('@/types').SqliteTableRow[],
+    ) => ReactNode
+}) {
+    const { jobs, watchlists, companies, ats } = useData()
+    for (const resource of [watchlists, companies, ats]) {
+        if (resource.data === null) {
+            return <DataState loading={resource.loading} error={resource.error} onRetry={resource.retry} />
+        }
+    }
+    if (jobs.data === null && jobs.loading) {
+        return <DataState loading error={null} onRetry={jobs.retry} />
+    }
+    return children(jobs.data ?? [], watchlists.data!, companies.data!, ats.data!)
 }

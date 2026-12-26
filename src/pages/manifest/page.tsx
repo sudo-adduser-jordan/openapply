@@ -3,8 +3,9 @@ import { Footer } from '@/components/Footer'
 import { ManifestAtsCard } from '@/components/ManifestAtsCard'
 import { ManifestFilterableGrid } from '@/components/ManifestFilterableGrid'
 import { TimeAgo } from '@/components/TimeAgo'
-import { JobsAndWatchlistsGate } from '@/components/DataGate'
+import { ManifestGate } from '@/components/DataGate'
 import { OpenatsControls } from '@/components/OpenatsControls'
+import { useData } from '@/data/DataProvider'
 import { IS_STATIC_PARQUET } from '@/lib/data-source'
 import {
     computeManifest,
@@ -98,14 +99,25 @@ function SchemaSection({ label, dotColor, columns, version }: { label: string; d
 function ManifestContent({
     jobs,
     watchlistCategories,
+    companies,
+    ats,
 }: {
     jobs: import('@/types').JobMarker[]
     watchlistCategories: import('@/types').WatchlistCategory[]
+    companies: import('@/types').SqliteTableRow[]
+    ats: import('@/types').SqliteTableRow[]
 }) {
+    const data = useData()
+    const refreshData = () => {
+        data.jobs.retry()
+        data.watchlists.retry()
+        data.companies.retry()
+        data.ats.retry()
+    }
     const watchlistTotalCompanies = watchlistCategories.reduce((sum, category) => sum + category.companies.length, 0)
-    const manifest = computeManifest(jobs, watchlistTotalCompanies)
+    const manifest = computeManifest(jobs, watchlistTotalCompanies, companies, ats)
     const jobAtsCards = computeJobAtsCards(jobs)
-    const companyAtsCards = computeCompanyAtsCards(jobs)
+    const companyAtsCards = computeCompanyAtsCards(jobs, companies)
     const companyCards = computeCompanyCards(jobs)
     const watchlistCards = computeWatchlistCards(watchlistCategories)
 
@@ -128,14 +140,16 @@ function ManifestContent({
                     </p>
                 </header>
 
-                {!IS_STATIC_PARQUET && <OpenatsControls />}
+                {!IS_STATIC_PARQUET && <OpenatsControls onDataChanged={refreshData} />}
 
-                <div className='mb-6 flex items-center gap-2'>
-                    <span className='inline-flex items-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--paper)] px-3 py-1 text-xs font-medium text-[var(--muted)]'>
-                        <span aria-hidden='true' className='inline-block size-1.5 rounded-full bg-[var(--c-emerald)]' />
-                        24h retention
-                    </span>
-                </div>
+                {IS_STATIC_PARQUET && (
+                    <div className='mb-6 flex items-center gap-2'>
+                        <span className='inline-flex items-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--paper)] px-3 py-1 text-xs font-medium text-[var(--muted)]'>
+                            <span aria-hidden='true' className='inline-block size-1.5 rounded-full bg-[var(--c-emerald)]' />
+                            24h retention
+                        </span>
+                    </div>
+                )}
 
                 <section className='mb-14'>
                     <dl className='grid grid-cols-2 overflow-hidden rounded-[16px] border-2 border-dotted border-[var(--line-strong)] md:grid-cols-4'>
@@ -156,7 +170,7 @@ function ManifestContent({
                             />
                             Aggregated
                         </span>
-                        <span className='text-xs text-[var(--muted)]'>4 files</span>
+                        <span className='text-xs text-[var(--muted)]'>{IS_STATIC_PARQUET ? '4 files' : '4 tables'}</span>
                     </div>
                     <ul className='grid grid-cols-1 gap-px overflow-hidden rounded-[16px] border border-[var(--line)] bg-[var(--line)] md:grid-cols-2 lg:grid-cols-4'>
                         <ManifestAtsCard
@@ -196,6 +210,16 @@ function ManifestContent({
 
                 <div className='space-y-12'>
                     <ManifestFilterableGrid
+                        label='Watchlists · by Category'
+                        dotColor='var(--c-violet)'
+                        fileCount={watchlistCards.length}
+                        filterPlaceholder={`search ${watchlistCards.length} categories by name…`}
+                        cards={watchlistCards.map((c) => ({
+                            name: c.name,
+                            element: <ManifestAtsCard name={c.name} rows={c.rows} description={c.description} parquetUrl={c.parquetUrl} />,
+                        }))}
+                    />
+                    <ManifestFilterableGrid
                         label='Jobs · per ATS'
                         dotColor='var(--c-blue)'
                         fileCount={jobAtsCards.length}
@@ -228,16 +252,6 @@ function ManifestContent({
                         }))}
                         maxItems={12}
                     />
-                    <ManifestFilterableGrid
-                        label='Watchlists · by Category'
-                        dotColor='var(--c-violet)'
-                        fileCount={watchlistCards.length}
-                        filterPlaceholder={`search ${watchlistCards.length} categories by name…`}
-                        cards={watchlistCards.map((c) => ({
-                            name: c.name,
-                            element: <ManifestAtsCard name={c.name} rows={c.rows} description={c.description} parquetUrl={c.parquetUrl} />,
-                        }))}
-                    />
                 </div>
 
                 <section className='mt-12 space-y-6'>
@@ -268,8 +282,15 @@ function ManifestContent({
 
 export default function ManifestPage() {
     return (
-        <JobsAndWatchlistsGate>
-            {(jobs, watchlistCategories) => <ManifestContent jobs={jobs} watchlistCategories={watchlistCategories} />}
-        </JobsAndWatchlistsGate>
+        <ManifestGate>
+            {(jobs, watchlistCategories, companies, ats) => (
+                <ManifestContent
+                    jobs={jobs}
+                    watchlistCategories={watchlistCategories}
+                    companies={companies}
+                    ats={ats}
+                />
+            )}
+        </ManifestGate>
     )
 }

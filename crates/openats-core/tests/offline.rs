@@ -149,6 +149,43 @@ fn seeds_companies_watchlists_and_ats_without_jobs() {
 }
 
 #[test]
+fn derives_ats_rows_from_initialized_companies() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(dir.path().join("openats.db"));
+    db.initialize().unwrap();
+    let companies_path = dir.path().join("companies.parquet");
+    let columns = vec!["ats", "name", "slug", "url"]
+        .into_iter()
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    let rows = vec![
+        HashMap::from([
+            ("ats".to_string(), Some("greenhouse".to_string())),
+            ("name".to_string(), Some("Acme".to_string())),
+            ("slug".to_string(), Some("acme".to_string())),
+            ("url".to_string(), Some("https://acme.test".to_string())),
+        ]),
+        HashMap::from([
+            ("ats".to_string(), Some("lever".to_string())),
+            ("name".to_string(), Some("Globex".to_string())),
+            ("slug".to_string(), Some("globex".to_string())),
+            ("url".to_string(), Some("https://globex.test".to_string())),
+        ]),
+        HashMap::from([
+            ("ats".to_string(), Some("greenhouse".to_string())),
+            ("name".to_string(), Some("Initech".to_string())),
+            ("slug".to_string(), Some("initech".to_string())),
+            ("url".to_string(), Some("https://initech.test".to_string())),
+        ]),
+    ];
+    write_string_table_parquet(&companies_path, &columns, &rows).unwrap();
+    db.load_companies_from_parquet(&companies_path).unwrap();
+    assert_eq!(db.load_ats_from_companies().unwrap(), 2);
+    assert_eq!(db.ats_count().unwrap(), 2);
+    assert_eq!(db.read_jobs().unwrap().len(), 0);
+}
+
+#[test]
 fn rejects_empty_ats_seed_parquet() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::new(dir.path().join("openats.db"));

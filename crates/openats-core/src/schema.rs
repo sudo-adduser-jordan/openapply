@@ -823,6 +823,13 @@ pub const ENTRY_LEVEL_MATCH: &str = r####"
         OR "title" LIKE '%l1 %'
     )
 "####;
+pub const INSERT_ATS_FROM_COMPANIES: &str = r####"
+INSERT OR IGNORE INTO ats (ats, name, slug, url, raw)
+SELECT DISTINCT ats, ats, ats, '', NULL
+FROM companies
+WHERE ats IS NOT NULL AND trim(ats) != ''
+ORDER BY ats
+"####;
 pub const INSERT_COMPANIES_BATCH_TEMPLATE: &str =
     r####"INSERT OR IGNORE INTO companies ({columns}) VALUES {placeholders}"####;
 pub const INSERT_COMPANY: &str =

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { loadJobs, loadWatchlists } from '@/lib/backend'
-import type { JobMarker, WatchlistCategory } from '@/types'
+import { loadAts, loadCompanies, loadJobs, loadWatchlists } from '@/lib/backend'
+import type { JobMarker, SqliteTableRow, WatchlistCategory } from '@/types'
 import { selectRecentJobs } from '@/utils/jobs'
 
 export interface Resource<T> {
@@ -13,6 +13,8 @@ export interface Resource<T> {
 interface DataContextValue {
     jobs: Resource<JobMarker[]>
     watchlists: Resource<WatchlistCategory[]>
+    companies: Resource<SqliteTableRow[]>
+    ats: Resource<SqliteTableRow[]>
 }
 
 const DataContext = createContext<DataContextValue | null>(null)
@@ -56,9 +58,16 @@ function useResource<T>(loader: () => Promise<T>): Resource<T> {
 export function DataProvider({ children }: { children: ReactNode }) {
     const jobsLoader = useCallback(async () => selectRecentJobs(await loadJobs()), [])
     const watchlistsLoader = useCallback(() => loadWatchlists(), [])
+    const companiesLoader = useCallback(() => loadCompanies(), [])
+    const atsLoader = useCallback(() => loadAts(), [])
     const jobs = useResource(jobsLoader)
     const watchlists = useResource(watchlistsLoader)
-    const value = useMemo(() => ({ jobs, watchlists }), [jobs, watchlists])
+    const companies = useResource(companiesLoader)
+    const ats = useResource(atsLoader)
+    const value = useMemo(
+        () => ({ jobs, watchlists, companies, ats }),
+        [jobs, watchlists, companies, ats],
+    )
 
     return <DataContext.Provider value={value}>{children}</DataContext.Provider>
 }

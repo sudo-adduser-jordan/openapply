@@ -317,6 +317,15 @@ impl Database {
         Ok(rows.len())
     }
 
+    pub fn load_ats_from_companies(&self) -> Result<usize> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction()?;
+        transaction.execute(schema::DELETE_ATS, [])?;
+        transaction.execute(schema::INSERT_ATS_FROM_COMPANIES, [])?;
+        transaction.commit()?;
+        self.ats_count()
+    }
+
     pub fn load_watchlists_dir(&self, directory: &Path) -> Result<usize> {
         let mut paths: Vec<PathBuf> = std::fs::read_dir(directory)?
             .filter_map(std::result::Result::ok)

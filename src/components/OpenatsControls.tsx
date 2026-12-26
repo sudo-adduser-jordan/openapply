@@ -18,7 +18,7 @@ function errorMessage(error: unknown): string {
     return 'Unknown error'
 }
 
-export function OpenatsControls() {
+export function OpenatsControls({ onDataChanged }: { onDataChanged?: () => void } = {}) {
     const [status, setStatus] = useState<OpenatsStatus | null>(null)
     const [progress, setProgress] = useState<OpenatsProgress | null>(null)
     const [summary, setSummary] = useState<OpenatsPipelineSummary | null>(null)
@@ -54,6 +54,7 @@ export function OpenatsControls() {
             const result = await action()
             if (result && typeof result === 'object' && 'total_companies' in result) {
                 setSummary(result as OpenatsPipelineSummary)
+                onDataChanged?.()
             } else {
                 setMessage(`${label} complete`)
             }
@@ -90,10 +91,10 @@ export function OpenatsControls() {
                 <button
                     type='button'
                     disabled={busy}
-                    onClick={() => runAction(() => collectAll({ concurrent: false, includeDescriptions: true }), 'Collect all')}
+                    onClick={() => runAction(() => collectAll({ concurrent: false, includeDescriptions: true }), 'Start data collection')}
                     className='rounded-md bg-[var(--ink)] px-3 py-1.5 text-xs font-semibold text-[var(--bg)] disabled:opacity-50'
                 >
-                    Collect all
+                    Start data collection
                 </button>
                 <input
                     value={company}

@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use openapply_core::datasets::{load_ats_parquet, load_companies_parquet, load_watchlist_parquet};
 use openapply_core::models::{JobMarker, WatchlistCategory, WatchlistCompany};
 use openats_core::database::Database;
 use openats_core::error::AppError;
@@ -30,12 +29,6 @@ impl Default for OpenatsState {
     }
 }
 
-fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_cache_dir()
-        .map_err(|error| error.to_string())
-}
-
 fn data_root(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
@@ -58,7 +51,11 @@ fn parquet_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-const SEED_VERSION: &str = "1";
+const SEED_VERSION: &str = "2";
+const LOCAL_COMPANIES_PARQUET: &[u8] = include_bytes!("../../data/companies.parquet");
+const LOCAL_WATCHLIST_500_PARQUET: &[u8] = include_bytes!("../../data/watchlists/500.parquet");
+const LOCAL_WATCHLIST_1000_PARQUET: &[u8] = include_bytes!("../../data/watchlists/1000.parquet");
+const LOCAL_WATCHLIST_2000_PARQUET: &[u8] = include_bytes!("../../data/watchlists/2000.parquet");
 
 fn seed_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -80,30 +77,16 @@ async fn seed_openats(app: &AppHandle, force: bool) -> Result<(usize, usize, usi
         let ats = db.ats_count().map_err(|error| error.to_string())?;
         return Ok((companies, watchlists, ats));
     }
-    let cache = cache_dir(app)?;
-    let companies_bytes = load_companies_parquet(&cache)
-        .await
-        .map_err(|error| error.to_string())?;
-    let ats_bytes = load_ats_parquet(&cache)
-        .await
-        .map_err(|error| error.to_string())?;
-    let mut watchlist_sources = Vec::new();
-    for id in ["500", "1000", "2000"] {
-        if let Some(bytes) = load_watchlist_parquet(&cache, id)
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            watchlist_sources.push((id.to_string(), bytes));
-        }
-    }
-    if watchlist_sources.is_empty() {
-        return Err("no watchlist seed parquet files are available".to_string());
-    }
-    db.load_companies_bytes(&companies_bytes)
+    let watchlist_sources = vec![
+        ("500".to_string(), LOCAL_WATCHLIST_500_PARQUET.to_vec()),
+        ("1000".to_string(), LOCAL_WATCHLIST_1000_PARQUET.to_vec()),
+        ("2000".to_string(), LOCAL_WATCHLIST_2000_PARQUET.to_vec()),
+    ];
+    db.load_companies_bytes(LOCAL_COMPANIES_PARQUET)
         .map_err(|error| error.to_string())?;
     db.load_watchlists_bytes(&watchlist_sources)
         .map_err(|error| error.to_string())?;
-    db.load_ats_bytes(&ats_bytes)
+    db.load_ats_from_companies()
         .map_err(|error| error.to_string())?;
     db.set_meta("seed_version", SEED_VERSION)
         .map_err(|error| error.to_string())?;

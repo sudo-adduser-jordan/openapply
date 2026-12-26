@@ -1,3 +1,4 @@
+import { IS_STATIC_PARQUET } from '@/lib/data-source'
 import { DownloadIcon } from './icons'
 
 function fmtBytes(bytes: number): string {
@@ -58,7 +59,7 @@ export function ManifestAtsCard({
                     <span className='shrink-0 text-xs tabular-nums text-[var(--muted)]'>{rows.toLocaleString()} rows</span>
                 </div>
                 {description && <span className='text-sm text-[var(--muted)]'>{description}</span>}
-                {parquetUrl != null && (
+                {IS_STATIC_PARQUET && parquetUrl && (
                     <div className='mt-auto flex w-full items-center gap-3 pt-3'>
                         <div className='flex items-center gap-1.5'>
                             <DownloadButton label='Parquet' size={parquetSize} url={parquetUrl} />

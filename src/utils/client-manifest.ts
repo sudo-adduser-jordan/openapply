@@ -1,4 +1,4 @@
-import type { JobMarker, WatchlistCategory } from '@/types'
+import type { JobMarker, SqliteTableRow, WatchlistCategory } from '@/types'
 
 const PARQUET_BASE = 'https://github.com/sudo-adduser-jordan/openats/raw/refs/heads/main/data/parquet'
 
@@ -18,7 +18,11 @@ export interface ManifestStats {
     updated_at?: string
 }
 
-export function computeManifestStats(jobs: JobMarker[]): ManifestStats {
+export function computeManifestStats(
+    jobs: JobMarker[],
+    companies?: SqliteTableRow[],
+    ats?: SqliteTableRow[],
+): ManifestStats {
     const companySet = new Set(jobs.map((j) => j.company))
     const atsSet = new Set(jobs.map((j) => j.ats_type).filter(Boolean))
     const twentyFourHoursAgo = Date.now() - 24 * 60 * 60 * 1000
@@ -30,11 +34,22 @@ export function computeManifestStats(jobs: JobMarker[]): ManifestStats {
 
     return {
         total_jobs: jobs.length,
-        total_companies: companySet.size,
-        ats_count: atsSet.size,
+        total_companies: companies ? companies.length : companySet.size,
+        ats_count: ats ? ats.length : atsSet.size,
         jobs_24h,
         updated_at: new Date().toISOString(),
     }
+}
+
+function companiesByAts(companies: SqliteTableRow[]): Map<string, Set<string>> {
+    const grouped = new Map<string, Set<string>>()
+    for (const row of companies) {
+        const ats = (row.ats ?? '').trim() || 'unknown'
+        if (!grouped.has(ats)) grouped.set(ats, new Set())
+        const key = (row.slug ?? '').trim() || (row.name ?? '').trim() || `${ats}:${grouped.get(ats)!.size}`
+        grouped.get(ats)!.add(key)
+    }
+    return grouped
 }
 
 interface AtsJobData {
@@ -66,19 +81,31 @@ export interface Manifest {
     updated_at: string
 }
 
-export function computeManifest(jobs: JobMarker[], watchlistTotalCompanies: number): Manifest {
-    const stats = computeManifestStats(jobs)
+export function computeManifest(
+    jobs: JobMarker[],
+    watchlistTotalCompanies: number,
+    companies: SqliteTableRow[] = [],
+    ats: SqliteTableRow[] = [],
+): Manifest {
+    const stats = computeManifestStats(jobs, companies, ats)
 
     const byAtsMap = new Map<string, number>()
-    const byAtsCompaniesMap = new Map<string, Set<string>>()
-
     for (const job of jobs) {
         const ats = job.ats_type || 'unknown'
         byAtsMap.set(ats, (byAtsMap.get(ats) || 0) + 1)
-        if (!byAtsCompaniesMap.has(ats)) {
-            byAtsCompaniesMap.set(ats, new Set())
+    }
+
+    const byAtsCompaniesMap = new Map<string, Set<string>>()
+    if (companies.length > 0) {
+        for (const [ats, group] of companiesByAts(companies)) {
+            byAtsCompaniesMap.set(ats, group)
         }
-        byAtsCompaniesMap.get(ats)!.add(job.company)
+    } else {
+        for (const job of jobs) {
+            const ats = job.ats_type || 'unknown'
+            if (!byAtsCompaniesMap.has(ats)) byAtsCompaniesMap.set(ats, new Set())
+            byAtsCompaniesMap.get(ats)!.add(job.company)
+        }
     }
 
     const by_ats: Record<string, AtsJobData> = {}
@@ -87,17 +114,19 @@ export function computeManifest(jobs: JobMarker[], watchlistTotalCompanies: numb
     }
 
     const by_ats_companies: Record<string, AtsCompanyData> = {}
-    for (const [name, companies] of [...byAtsCompaniesMap.entries()].sort((a, b) => b[1].size - a[1].size)) {
+    for (const [name, group] of [...byAtsCompaniesMap.entries()].sort(
+        (a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]),
+    )) {
         by_ats_companies[name] = {
             parquet: `${PARQUET_BASE}/${name}/companies.parquet`,
-            rows: companies.size,
+            rows: group.size,
             parquet_size_bytes: 0,
         }
     }
 
     return {
         all: { parquet: `${PARQUET_BASE}/jobs_recent.parquet`, rows: stats.total_jobs, parquet_size_bytes: 0, parquet_sha256: '' },
-        ats: { parquet: `${PARQUET_BASE}/ats.parquet`, rows: stats.ats_count, parquet_size_bytes: 0 },
+        ats: { parquet: '', rows: stats.ats_count, parquet_size_bytes: 0 },
         companies: { parquet: `${PARQUET_BASE}/companies.parquet`, rows: stats.total_companies, parquet_size_bytes: 0, parquet_sha256: '' },
         watchlist: { parquet: `${PARQUET_BASE}/watch_list.parquet`, rows: watchlistTotalCompanies, parquet_size_bytes: 0 },
         schemas: {
@@ -154,18 +183,24 @@ export function computeJobAtsCards(jobs: JobMarker[]): CardData[] {
         }))
 }
 
-export function computeCompanyAtsCards(jobs: JobMarker[]): CardData[] {
+export function computeCompanyAtsCards(jobs: JobMarker[], companies: SqliteTableRow[] = []): CardData[] {
     const byAtsCompaniesMap = new Map<string, Set<string>>()
-    for (const job of jobs) {
-        const ats = job.ats_type || 'unknown'
-        if (!byAtsCompaniesMap.has(ats)) byAtsCompaniesMap.set(ats, new Set())
-        byAtsCompaniesMap.get(ats)!.add(job.company)
+    if (companies.length > 0) {
+        for (const [ats, group] of companiesByAts(companies)) {
+            byAtsCompaniesMap.set(ats, group)
+        }
+    } else {
+        for (const job of jobs) {
+            const ats = job.ats_type || 'unknown'
+            if (!byAtsCompaniesMap.has(ats)) byAtsCompaniesMap.set(ats, new Set())
+            byAtsCompaniesMap.get(ats)!.add(job.company)
+        }
     }
     return [...byAtsCompaniesMap.entries()]
-        .sort((a, b) => b[1].size - a[1].size)
-        .map(([name, companies]) => ({
+        .sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]))
+        .map(([name, group]) => ({
             name,
-            rows: companies.size,
+            rows: group.size,
             parquetUrl: `${PARQUET_BASE}/${name}/companies.parquet`,
             parquetSize: 0,
         }))

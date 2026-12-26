@@ -5,12 +5,11 @@ Desktop job board viewer built with Tauri 2, Rust, React, and TypeScript. The de
 ## Architecture
 
 - **Frontend:** React 19, TypeScript, Vite, React Router, Tailwind CSS v4.
-- **Rust workspace:** `crates/openapply-core` handles seed dataset downloads and parquet parsing. `crates/openats-core` is the Rust port of the Python `openats` collector pipeline: models, normalization, SQLite storage, parquet import/export, collectors, discovery, validation, and pipeline orchestration. `src-tauri` exposes Tauri commands and browser launching.
-- **Desktop data:** `openats.db` under the app data directory is the primary database. First-run initialization imports companies, watchlists, and ATS rows from the fixed seed parquet files into SQLite. After initialization, `load_jobs`, `load_watchlists`, `load_companies`, and `load_ats` read only SQLite; desktop runtime does not fall back to remote parquet. Jobs are populated by local collection runs. Local collection, discovery, validation, and dump operations are exposed as `openats_*` Tauri commands and surfaced in the Data Manifest page.
-- **Static data:** `npm run build:pages` builds the GitHub Pages variant with `VITE_DATA_SOURCE=parquet`. It skips SQLite/Tauri commands and loads `jobs_recent.parquet`, companies, ATS, and watchlists in the browser with `parquet-wasm` and `apache-arrow`.
-- **Seed cache:** downloaded seed parquet files and timestamps live in the OS app cache directory. Fresh cache entries are reused for 15 minutes; stale entries are refreshed, with the stale copy used as an offline fallback during initialization.
+- **Rust workspace:** `crates/openapply-core` handles parquet parsing and remote parquet helpers. `crates/openats-core` is the Rust port of the Python `openats` collector pipeline: models, normalization, SQLite storage, parquet import/export, collectors, discovery, validation, and pipeline orchestration. `src-tauri` exposes Tauri commands and browser launching.
+- **Desktop data:** `openats.db` under the app data directory is the primary database. First-run initialization imports bundled `data/companies.parquet` and `data/watchlists/*.parquet` into SQLite and derives the `ats` table from the loaded companies, with no remote database dependency. After initialization, `load_jobs`, `load_watchlists`, `load_companies`, and `load_ats` read only SQLite. Jobs are populated by local collection runs from the Data page.
+- **Static data:** `npm run build:pages` builds the GitHub Pages variant with `VITE_DATA_SOURCE=parquet`. It skips SQLite/Tauri commands and loads `jobs_recent.parquet`, companies, and watchlists in the browser with `parquet-wasm` and `apache-arrow`; ATS rows are derived from the company data.
 - **Local state:** saved jobs, applied jobs, and custom watchlists remain in webview local storage.
-- **Previous app:** the original Next.js project is preserved unchanged in `example/v1/`.
+
 
 ## Development
 

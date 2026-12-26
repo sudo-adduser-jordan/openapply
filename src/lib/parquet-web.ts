@@ -175,6 +175,18 @@ export async function loadParquetCompanies(): Promise<SqliteTableRow[]> {
     return rowsToTableRows(await parseParquet('companies.parquet'))
 }
 
+export function rowsToAtsRows(rows: ParquetRow[]): SqliteTableRow[] {
+    const seen = new Set<string>()
+    const result: SqliteTableRow[] = []
+    for (const row of rows) {
+        const ats = toStringValue(row.ats).trim()
+        if (!ats || seen.has(ats)) continue
+        seen.add(ats)
+        result.push({ ats, name: ats, slug: ats, url: '', raw: null })
+    }
+    return result.sort((a, b) => (a.ats ?? '').localeCompare(b.ats ?? ''))
+}
+
 export async function loadParquetAts(): Promise<SqliteTableRow[]> {
-    return rowsToTableRows(await parseParquet('ats.parquet'))
+    return rowsToAtsRows(await parseParquet('companies.parquet'))
 }

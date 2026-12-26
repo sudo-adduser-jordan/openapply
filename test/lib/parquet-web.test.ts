@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rowsToJobs, rowsToTableRows, rowsToWatchlistCategory } from '@/lib/parquet-web'
+import { rowsToAtsRows, rowsToJobs, rowsToTableRows, rowsToWatchlistCategory } from '@/lib/parquet-web'
 
 describe('parquet-web row conversion', () => {
     it('converts jobs_recent rows to job markers', () => {
@@ -64,6 +64,13 @@ describe('parquet-web row conversion', () => {
     it('normalizes generic table rows', () => {
         expect(rowsToTableRows([{ ats: 'greenhouse', name: 'Greenhouse', missing: null }])).toEqual([
             { ats: 'greenhouse', name: 'Greenhouse', missing: null },
+        ])
+    })
+
+    it('derives ats rows from company rows', () => {
+        expect(rowsToAtsRows([{ ats: 'lever' }, { ats: 'greenhouse' }, { ats: 'lever' }, { ats: '' }])).toEqual([
+            { ats: 'greenhouse', name: 'greenhouse', slug: 'greenhouse', url: '', raw: null },
+            { ats: 'lever', name: 'lever', slug: 'lever', url: '', raw: null },
         ])
     })
 })
