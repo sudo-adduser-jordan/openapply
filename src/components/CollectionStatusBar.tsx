@@ -104,15 +104,12 @@ export function CollectionStatusBar() {
 
                     return (
                         <div key={item.key} role='group' aria-label={`Collection ${item.label}`}>
-                            <div className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1 text-[11px] text-[var(--ink-mute)] md:grid-cols-[6rem_6rem_3.25rem_minmax(0,1fr)]'>
+                            <div className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1 text-[11px] text-[var(--ink-mute)] md:grid-cols-[6rem_3.25rem_6rem_minmax(0,1fr)]'>
                                 <span
                                     className='min-w-0 truncate font-medium text-[var(--ink)]'
                                     title={item.label}
                                 >
                                     {item.label}
-                                </span>
-                                <span className='font-medium text-[var(--ink-soft)]'>
-                                    {paused ? 'Collection paused' : 'Collecting jobs…'}
                                 </span>
                                 <button
                                     type='button'
@@ -123,6 +120,9 @@ export function CollectionStatusBar() {
                                 >
                                     {paused ? 'Resume' : 'Pause'}
                                 </button>
+                                <span className='font-medium text-[var(--ink-soft)]'>
+                                    {paused ? 'Collection paused' : 'Collecting jobs…'}
+                                </span>
                                 <span className='text-right tabular-nums'>
                                     {processed.toLocaleString()} / {total.toLocaleString()} companies ·{' '}
                                     {(current.jobs_collected ?? 0).toLocaleString()} fetched ·{' '}
