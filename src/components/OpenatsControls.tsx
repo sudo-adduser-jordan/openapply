@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import {
     cancelOpenatsCollection,
@@ -10,7 +10,7 @@ import {
     validateJobs,
     verifyDiscoverySources,
 } from '@/lib/backend'
-import type { OpenatsPipelineSummary, OpenatsProgress, OpenatsStatus } from '@/types'
+import type { OpenatsPipelineSummary, OpenatsProgress, OpenatsStatus, SqliteTableRow } from '@/types'
 
 function errorMessage(error: unknown): string {
     if (typeof error === 'string') return error
@@ -18,13 +18,119 @@ function errorMessage(error: unknown): string {
     return 'Unknown error'
 }
 
-export function OpenatsControls({ onDataChanged }: { onDataChanged?: () => void } = {}) {
+interface CompanyOption {
+    key: string
+    name: string
+    value: string
+    nameLower: string
+    slugLower: string
+    detail: string
+}
+
+const MAX_SUGGESTIONS = 12
+
+export function OpenatsControls({
+    onDataChanged,
+    companies = [],
+}: { onDataChanged?: () => void; companies?: SqliteTableRow[] } = {}) {
     const [status, setStatus] = useState<OpenatsStatus | null>(null)
     const [progress, setProgress] = useState<OpenatsProgress | null>(null)
     const [summary, setSummary] = useState<OpenatsPipelineSummary | null>(null)
-    const [company, setCompany] = useState('')
+    const [companyQuery, setCompanyQuery] = useState('')
+    const [selectedCompany, setSelectedCompany] = useState<CompanyOption | null>(null)
+    const [companyListOpen, setCompanyListOpen] = useState(false)
+    const [activeCompanyIndex, setActiveCompanyIndex] = useState(-1)
     const [message, setMessage] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
+
+    const companyDirectory = useMemo(() => {
+        const seen = new Set<string>()
+        const options: CompanyOption[] = []
+        for (const row of companies) {
+            const name = (row.name ?? '').trim()
+            const slug = (row.slug ?? '').trim()
+            if (!name && !slug) continue
+            const displayName = name || slug
+            const nameLower = displayName.toLowerCase()
+            const slugLower = slug.toLowerCase()
+            const key = `${nameLower}\u0000${slugLower}`
+            if (seen.has(key)) continue
+            seen.add(key)
+            const ats = (row.ats ?? '').trim()
+            const detail = [slug && slugLower !== nameLower ? slug : '', ats].filter(Boolean).join(' · ')
+            options.push({
+                key: `${key}\u0000${ats}`,
+                name: displayName,
+                value: slug || displayName,
+                nameLower,
+                slugLower,
+                detail,
+            })
+        }
+        return options.sort((a, b) => a.nameLower.localeCompare(b.nameLower))
+    }, [companies])
+
+    const companySuggestions = useMemo(() => {
+        const query = companyQuery.trim().toLowerCase()
+        if (!query || selectedCompany) return []
+        const prefixMatches: CompanyOption[] = []
+        const otherMatches: CompanyOption[] = []
+        for (const option of companyDirectory) {
+            const startsWith = option.nameLower.startsWith(query) || option.slugLower.startsWith(query)
+            const includes = !startsWith && (option.nameLower.includes(query) || option.slugLower.includes(query))
+            if (!startsWith && !includes) continue
+            if (startsWith) {
+                prefixMatches.push(option)
+                if (prefixMatches.length >= MAX_SUGGESTIONS) break
+            } else {
+                otherMatches.push(option)
+            }
+        }
+        return [...prefixMatches, ...otherMatches].slice(0, MAX_SUGGESTIONS)
+    }, [companyDirectory, companyQuery, selectedCompany])
+
+    const showCompanyList =
+        companyListOpen && !selectedCompany && companyQuery.trim().length > 0 && companies.length > 0
+
+    function handleCompanyInput(value: string) {
+        setCompanyQuery(value)
+        setSelectedCompany(null)
+        setActiveCompanyIndex(-1)
+        setCompanyListOpen(value.trim().length > 0)
+    }
+
+    function selectCompany(option: CompanyOption) {
+        setCompanyQuery(option.name)
+        setSelectedCompany(option)
+        setCompanyListOpen(false)
+        setActiveCompanyIndex(-1)
+    }
+
+    function handleCompanyKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+        if (event.key === 'ArrowDown') {
+            if (!showCompanyList) {
+                setCompanyListOpen(true)
+                return
+            }
+            event.preventDefault()
+            if (companySuggestions.length === 0) return
+            setActiveCompanyIndex((index) => (index + 1) % companySuggestions.length)
+        } else if (event.key === 'ArrowUp') {
+            if (!showCompanyList || companySuggestions.length === 0) return
+            event.preventDefault()
+            setActiveCompanyIndex((index) =>
+                index <= 0 ? companySuggestions.length - 1 : index - 1,
+            )
+        } else if (event.key === 'Enter') {
+            if (!showCompanyList || companySuggestions.length === 0) return
+            event.preventDefault()
+            const index = activeCompanyIndex >= 0 ? activeCompanyIndex : 0
+            selectCompany(companySuggestions[index])
+        } else if (event.key === 'Escape') {
+            setCompanyListOpen(false)
+            setActiveCompanyIndex(-1)
+        }
+    }
 
     const refresh = useCallback(async () => {
         try {
@@ -96,16 +202,77 @@ export function OpenatsControls({ onDataChanged }: { onDataChanged?: () => void 
                 >
                     Start data collection
                 </button>
-                <input
-                    value={company}
-                    onChange={(event) => setCompany(event.target.value)}
-                    placeholder='company slug or name'
-                    className='rounded-md border border-[var(--line-strong)] bg-transparent px-2.5 py-1.5 text-xs'
-                />
+                <div className='relative'>
+                    <input
+                        value={companyQuery}
+                        onChange={(event) => handleCompanyInput(event.target.value)}
+                        onKeyDown={handleCompanyKeyDown}
+                        onFocus={() => {
+                            if (!selectedCompany && companyQuery.trim()) setCompanyListOpen(true)
+                        }}
+                        onBlur={() => {
+                            setCompanyListOpen(false)
+                            setActiveCompanyIndex(-1)
+                        }}
+                        role='combobox'
+                        aria-label='Company'
+                        aria-autocomplete='list'
+                        aria-expanded={showCompanyList}
+                        aria-controls='company-suggestions'
+                        aria-activedescendant={
+                            showCompanyList && activeCompanyIndex >= 0
+                                ? `company-suggestion-${activeCompanyIndex}`
+                                : undefined
+                        }
+                        autoComplete='off'
+                        spellCheck={false}
+                        placeholder='company slug or name'
+                        className='rounded-md border border-[var(--line-strong)] bg-transparent px-2.5 py-1.5 text-xs'
+                    />
+                    {showCompanyList && (
+                        <ul
+                            id='company-suggestions'
+                            role='listbox'
+                            className='absolute left-0 top-full z-50 mt-1 max-h-64 w-80 max-w-[80vw] overflow-y-auto rounded-md border border-[var(--line-strong)] bg-[var(--paper)] p-1 shadow-lg'
+                        >
+                            {companySuggestions.length === 0 ? (
+                                <li className='px-2.5 py-1.5 text-xs text-[var(--ink-mute)]'>No matching companies</li>
+                            ) : (
+                                companySuggestions.map((option, index) => (
+                                    <li
+                                        key={option.key}
+                                        id={`company-suggestion-${index}`}
+                                        role='option'
+                                        aria-selected={index === activeCompanyIndex}
+                                        onMouseDown={(event) => event.preventDefault()}
+                                        onMouseEnter={() => setActiveCompanyIndex(index)}
+                                        onClick={() => selectCompany(option)}
+                                        className={`cursor-pointer rounded px-2.5 py-1.5 text-xs ${
+                                            index === activeCompanyIndex
+                                                ? 'bg-[var(--paper-3)] text-[var(--ink)]'
+                                                : 'text-[var(--ink-soft)] hover:bg-[var(--paper-3)] hover:text-[var(--ink)]'
+                                        }`}
+                                    >
+                                        <span className='block font-medium'>{option.name}</span>
+                                        {option.detail && (
+                                            <span className='block text-[11px] text-[var(--ink-mute)]'>{option.detail}</span>
+                                        )}
+                                    </li>
+                                ))
+                            )}
+                        </ul>
+                    )}
+                </div>
                 <button
                     type='button'
-                    disabled={busy || !company.trim()}
-                    onClick={() => runAction(() => collectCompany([company.trim()], { concurrent: false }), 'Collect company')}
+                    disabled={busy || !selectedCompany}
+                    onClick={() => {
+                        if (!selectedCompany) return
+                        runAction(
+                            () => collectCompany([selectedCompany.value], { concurrent: false }),
+                            'Collect company',
+                        )
+                    }}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
                     Collect company
