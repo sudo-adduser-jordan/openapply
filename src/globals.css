@@ -154,16 +154,6 @@ body {
     scroll-behavior: smooth;
 }
 
-/* Landing page pill badges */
-.lab-pill-ink {
-    background-color: var(--ink);
-    color: var(--bg);
-}
-
-.lab-pill-paper {
-    background-color: var(--paper-3);
-}
-
 /* Custom animations */
 @keyframes spin {
     to {
