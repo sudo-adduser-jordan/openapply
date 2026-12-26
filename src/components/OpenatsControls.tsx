@@ -489,6 +489,7 @@ export function OpenatsControls({
                 <button
                     type='button'
                     disabled={!selectedCompany || companyQueued || adding}
+                    aria-label='Collect company'
                     title={companyQueued ? 'Company is already queued or running' : undefined}
                     onClick={() => {
                         if (!selectedCompany) return
@@ -496,7 +497,7 @@ export function OpenatsControls({
                     }}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
-                    Add company
+                    Collect
                 </button>
                 <div className='relative'>
                     <input
@@ -560,6 +561,7 @@ export function OpenatsControls({
                 <button
                     type='button'
                     disabled={!selectedWatchlist || watchlistQueued || adding}
+                    aria-label='Collect watchlist'
                     title={watchlistQueued ? 'Watchlist is already queued or running' : undefined}
                     onClick={() => {
                         if (!selectedWatchlist) return
@@ -567,7 +569,7 @@ export function OpenatsControls({
                     }}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
-                    Add watchlist
+                    Collect
                 </button>
                 <button
                     type='button'

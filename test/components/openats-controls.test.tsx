@@ -92,7 +92,7 @@ describe('OpenatsControls', () => {
         expect(await screen.findByText(/1 companies · 0 ats · 2 jobs/)).toBeInTheDocument()
 
         const input = screen.getByRole('combobox', { name: 'Company' })
-        const collectButton = screen.getByRole('button', { name: 'Add company' })
+        const collectButton = screen.getByRole('button', { name: 'Collect company' })
         expect(collectButton).toBeDisabled()
 
         fireEvent.change(input, { target: { value: 'walm' } })
@@ -246,7 +246,7 @@ describe('OpenatsControls', () => {
         expect(await screen.findByText(/1 companies · 0 ats · 2 jobs/)).toBeInTheDocument()
 
         const input = screen.getByRole('combobox', { name: 'Watchlist' })
-        const addButton = screen.getByRole('button', { name: 'Add watchlist' })
+        const addButton = screen.getByRole('button', { name: 'Collect watchlist' })
         expect(addButton).toBeDisabled()
 
         fireEvent.change(input, { target: { value: 'canada' } })
@@ -313,8 +313,9 @@ describe('OpenatsControls', () => {
         const watchlistInput = screen.getByRole('combobox', { name: 'Watchlist' })
         fireEvent.change(watchlistInput, { target: { value: '500' } })
         fireEvent.click(screen.getByRole('option', { name: /500/ }))
-        expect(screen.getByRole('button', { name: 'Add watchlist' })).toBeDisabled()
-        expect(screen.getByRole('button', { name: 'Add watchlist' })).toHaveAttribute(
+        const watchlistButton = screen.getByRole('button', { name: 'Collect watchlist' })
+        expect(watchlistButton).toBeDisabled()
+        expect(watchlistButton).toHaveAttribute(
             'title',
             'Watchlist is already queued or running',
         )
@@ -322,7 +323,7 @@ describe('OpenatsControls', () => {
         const companyInput = screen.getByRole('combobox', { name: 'Company' })
         fireEvent.change(companyInput, { target: { value: 'walm' } })
         fireEvent.click(screen.getByRole('option', { name: /Walmart/ }))
-        fireEvent.click(screen.getByRole('button', { name: 'Add company' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Collect company' }))
         await waitFor(() => {
             expect(enqueueCollection).toHaveBeenCalledWith('company', ['walmart'], { concurrent: false })
         })
@@ -372,7 +373,7 @@ describe('OpenatsControls', () => {
     it('clears the selection when the company input changes', () => {
         render(<OpenatsControls companies={companies} />)
         const input = screen.getByRole('combobox', { name: 'Company' })
-        const collectButton = screen.getByRole('button', { name: 'Add company' })
+        const collectButton = screen.getByRole('button', { name: 'Collect company' })
 
         fireEvent.change(input, { target: { value: 'Walmart' } })
         fireEvent.click(screen.getByRole('option', { name: /Walmart/ }))
