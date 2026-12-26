@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
 use futures_util::stream::{self, StreamExt};
@@ -104,6 +104,11 @@ impl PauseControl {
             }
         }
     }
+}
+
+fn recent_parquet_lock() -> &'static StdMutex<()> {
+    static LOCK: OnceLock<StdMutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| StdMutex::new(()))
 }
 
 fn lock_progress(
@@ -328,8 +333,13 @@ pub async fn run_pipeline(
     }
     drop(sender);
     let persisted = writer.await.unwrap_or(0);
-    let recent = db.read_recent_jobs().unwrap_or_default();
-    let _ = write_jobs_parquet(&parquet_dir.join("jobs_recent.parquet"), &recent);
+    {
+        let _guard = recent_parquet_lock()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let recent = db.read_recent_jobs().unwrap_or_default();
+        let _ = write_jobs_parquet(&parquet_dir.join("jobs_recent.parquet"), &recent);
+    }
     {
         let mut state = lock_progress(&progress_state);
         state.processed = processed;

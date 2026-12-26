@@ -181,7 +181,7 @@ export interface OpenatsPipelineSummary {
     duration_ms: number
 }
 
-export interface OpenatsQueueJob {
+export interface OpenatsCollectionJob {
     id: number
     key: string
     kind: string
@@ -189,11 +189,12 @@ export interface OpenatsQueueJob {
     label: string
 }
 
-export interface OpenatsActiveQueueJob extends OpenatsQueueJob {
+export interface OpenatsActiveCollection extends OpenatsCollectionJob {
     paused: boolean
+    progress: OpenatsProgress
 }
 
-export interface OpenatsFinishedQueueJob {
+export interface OpenatsFinishedCollection {
     id: number
     key: string
     label: string
@@ -202,11 +203,10 @@ export interface OpenatsFinishedQueueJob {
     error?: string | null
 }
 
-export interface OpenatsQueueSnapshot {
+export interface OpenatsCollectionsSnapshot {
     revision: number
-    active: OpenatsActiveQueueJob | null
-    pending: OpenatsQueueJob[]
-    last_finished: OpenatsFinishedQueueJob | null
+    active: OpenatsActiveCollection[]
+    last_finished: OpenatsFinishedCollection | null
 }
 
 export interface OpenatsDumpSummary {

@@ -3,20 +3,18 @@ import { listen } from '@tauri-apps/api/event'
 import {
     cancelOpenatsCollection,
     dumpOpenats,
-    enqueueCollection,
     getOpenatsStatus,
     loadOpenatsDatabase,
     pauseOpenatsCollection,
-    removeQueuedCollection,
     resumeOpenatsCollection,
+    startOpenatsCollection,
     validateJobs,
     verifyDiscoverySources,
 } from '@/lib/backend'
+import { useOpenatsCollections } from '@/hooks/useOpenatsCollections'
 import { useOpenatsProgress } from '@/hooks/useOpenatsProgress'
-import { useOpenatsQueue } from '@/hooks/useOpenatsQueue'
 import type {
     OpenatsProgress,
-    OpenatsQueueJob,
     OpenatsStatus,
     SqliteTableRow,
     WatchlistCategory,
@@ -59,7 +57,7 @@ export function OpenatsControls({
 } = {}) {
     const [status, setStatus] = useState<OpenatsStatus | null>(null)
     const progress = useOpenatsProgress()
-    const { queue, applySnapshot } = useOpenatsQueue()
+    const { collections, applySnapshot } = useOpenatsCollections()
     const [companyQuery, setCompanyQuery] = useState('')
     const [selectedCompany, setSelectedCompany] = useState<CompanyOption | null>(null)
     const [companyListOpen, setCompanyListOpen] = useState(false)
@@ -284,24 +282,19 @@ export function OpenatsControls({
         }
     }, [refresh])
 
-    const activeJob = queue?.active ?? null
-    const collectionActive = Boolean(activeJob) || Boolean(progress && !progress.done)
-    const paused = Boolean(progress?.paused) && !progress?.done
-    const activeProgress =
-        activeJob && progress?.job_id != null && progress.job_id !== activeJob.id ? null : progress
+    const activeJobs = collections?.active ?? []
+    const collectionActive = activeJobs.length > 0 || Boolean(progress && !progress.done)
+    const paused =
+        activeJobs.length > 0
+            ? activeJobs.every((job) => job.paused)
+            : Boolean(progress?.paused) && !progress?.done
 
-    const queuedJobs = useMemo(() => {
-        const items: OpenatsQueueJob[] = []
-        if (queue?.active) items.push(queue.active)
-        if (queue?.pending) items.push(...queue.pending)
-        return items
-    }, [queue])
-    const queuedKeys = useMemo(() => new Set(queuedJobs.map((job) => job.key)), [queuedJobs])
-    const allQueued = queuedKeys.has('all')
+    const activeKeys = useMemo(() => new Set(activeJobs.map((job) => job.key)), [activeJobs])
+    const allRunning = activeKeys.has('all')
     const companyKey = selectedCompany ? `company:${selectedCompany.value.toLowerCase()}` : null
-    const companyQueued = companyKey ? queuedKeys.has(companyKey) : false
+    const companyRunning = companyKey ? activeKeys.has(companyKey) : false
     const watchlistKey = selectedWatchlist ? `watchlist:${selectedWatchlist.id.toLowerCase()}` : null
-    const watchlistQueued = watchlistKey ? queuedKeys.has(watchlistKey) : false
+    const watchlistRunning = watchlistKey ? activeKeys.has(watchlistKey) : false
 
     async function togglePause() {
         setControlBusy(true)
@@ -329,11 +322,11 @@ export function OpenatsControls({
         }
     }
 
-    async function addToQueue(kind: 'all' | 'company' | 'watchlist', targets: string[] = []) {
+    async function startCollectionJob(kind: 'all' | 'company' | 'watchlist', targets: string[] = []) {
         setAdding(true)
         setMessage(null)
         try {
-            const snapshot = await enqueueCollection(kind, targets, { concurrent: false })
+            const snapshot = await startOpenatsCollection(kind, targets, { concurrent: false })
             applySnapshot(snapshot)
             if (kind === 'company') {
                 setCompanyQuery('')
@@ -350,16 +343,6 @@ export function OpenatsControls({
             setMessage(errorMessage(error))
         } finally {
             setAdding(false)
-        }
-    }
-
-    async function removeQueued(id: number) {
-        setMessage(null)
-        try {
-            const snapshot = await removeQueuedCollection(id)
-            applySnapshot(snapshot)
-        } catch (error) {
-            setMessage(errorMessage(error))
         }
     }
 
@@ -418,9 +401,9 @@ export function OpenatsControls({
             <div className='flex flex-wrap items-center gap-2'>
                 <button
                     type='button'
-                    disabled={allQueued || adding}
-                    title={allQueued ? 'All companies are already queued or running' : undefined}
-                    onClick={() => addToQueue('all')}
+                    disabled={allRunning || adding}
+                    title={allRunning ? 'All companies are already running' : undefined}
+                    onClick={() => startCollectionJob('all')}
                     className='rounded-md bg-[var(--ink)] px-3 py-1.5 text-xs font-semibold text-[var(--bg)] disabled:opacity-50'
                 >
                     Collect all
@@ -488,12 +471,12 @@ export function OpenatsControls({
                 </div>
                 <button
                     type='button'
-                    disabled={!selectedCompany || companyQueued || adding}
+                    disabled={!selectedCompany || companyRunning || adding}
                     aria-label='Collect company'
-                    title={companyQueued ? 'Company is already queued or running' : undefined}
+                    title={companyRunning ? 'Company is already running' : undefined}
                     onClick={() => {
                         if (!selectedCompany) return
-                        addToQueue('company', [selectedCompany.value])
+                        startCollectionJob('company', [selectedCompany.value])
                     }}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
@@ -560,12 +543,12 @@ export function OpenatsControls({
                 </div>
                 <button
                     type='button'
-                    disabled={!selectedWatchlist || watchlistQueued || adding}
+                    disabled={!selectedWatchlist || watchlistRunning || adding}
                     aria-label='Collect watchlist'
-                    title={watchlistQueued ? 'Watchlist is already queued or running' : undefined}
+                    title={watchlistRunning ? 'Watchlist is already running' : undefined}
                     onClick={() => {
                         if (!selectedWatchlist) return
-                        addToQueue('watchlist', [selectedWatchlist.id])
+                        startCollectionJob('watchlist', [selectedWatchlist.id])
                     }}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
@@ -605,61 +588,38 @@ export function OpenatsControls({
                 </button>
             </div>
 
-            {collectionActive && !activeJob && (
-                <CollectionProgress progress={activeProgress} active={collectionActive} className='mt-4' />
+            {collectionActive && activeJobs.length === 0 && (
+                <CollectionProgress progress={progress} active={collectionActive} className='mt-4' />
             )}
-            {queue && (queue.active || queue.pending.length > 0) && (
+            {activeJobs.length > 0 && (
                 <div className='mt-4 rounded-lg border border-[var(--line)] bg-[var(--paper-2)] p-4'>
                     <div className='flex flex-wrap items-center justify-between gap-2'>
-                        <h3 className='text-sm font-medium text-[var(--ink)]'>Collection queue</h3>
-                        <span className='text-xs text-[var(--ink-mute)]'>
-                            {queue.pending.length} queued
-                        </span>
+                        <h3 className='text-sm font-medium text-[var(--ink)]'>Running collections</h3>
+                        <span className='text-xs text-[var(--ink-mute)]'>{activeJobs.length} running</span>
                     </div>
-                    {activeJob && (
-                        <div className='mt-3'>
+                    {activeJobs.map((job) => (
+                        <div key={job.id} className='mt-3'>
                             <p className='text-xs text-[var(--ink-soft)]'>
-                                <span className='mr-2 font-medium text-[var(--brand)]'>Running</span>
-                                {activeJob.label}
+                                <span className='mr-2 font-medium text-[var(--brand)]'>
+                                    {job.paused ? 'Paused' : 'Running'}
+                                </span>
+                                {job.label}
                             </p>
                             <CollectionProgress
-                                progress={activeProgress}
-                                active={collectionActive}
+                                progress={job.progress}
+                                active={!job.progress.done}
                                 className='mt-2'
                             />
                         </div>
-                    )}
-                    {queue.pending.length > 0 && (
-                        <ul className='mt-3 space-y-1.5' aria-label='Queued collection jobs'>
-                            {queue.pending.map((job) => (
-                                <li
-                                    key={job.id}
-                                    className='flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--line)] bg-[var(--paper)] px-3 py-2 text-xs'
-                                >
-                                    <span className='text-[var(--ink-soft)]'>
-                                        <span className='mr-2 font-medium text-[var(--ink-mute)]'>Queued</span>
-                                        {job.label}
-                                    </span>
-                                    <button
-                                        type='button'
-                                        onClick={() => removeQueued(job.id)}
-                                        aria-label={`Remove ${job.label}`}
-                                        className='rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50'
-                                    >
-                                        Remove
-                                    </button>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
+                    ))}
                 </div>
             )}
-            {queue?.last_finished && (
+            {collections?.last_finished && (
                 <p className='mt-2 text-xs text-[var(--ink-soft)]'>
-                    Last run: {queue.last_finished.label} · {queue.last_finished.status}
-                    {queue.last_finished.summary &&
-                        ` · ${queue.last_finished.summary.jobs_persisted} persisted · ${queue.last_finished.summary.failures} failures · ${queue.last_finished.summary.duration_ms}ms`}
-                    {queue.last_finished.error && ` · ${queue.last_finished.error}`}
+                    Last run: {collections.last_finished.label} · {collections.last_finished.status}
+                    {collections.last_finished.summary &&
+                        ` · ${collections.last_finished.summary.jobs_persisted} persisted · ${collections.last_finished.summary.failures} failures · ${collections.last_finished.summary.duration_ms}ms`}
+                    {collections.last_finished.error && ` · ${collections.last_finished.error}`}
                 </p>
             )}
             {message && <p className='mt-2 text-xs text-[var(--ink-soft)]'>{message}</p>}
