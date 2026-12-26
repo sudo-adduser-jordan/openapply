@@ -104,26 +104,28 @@ export function CollectionStatusBar() {
 
                     return (
                         <div key={item.key} role='group' aria-label={`Collection ${item.label}`}>
-                            <div className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-[11px] text-[var(--ink-mute)] md:grid-cols-[5.5rem_3.25rem_6rem_minmax(0,1fr)]'>
+                            <div className='flex items-center gap-x-2 text-[11px] text-[var(--ink-mute)]'>
                                 <span
-                                    className='min-w-0 truncate font-medium text-[var(--ink)]'
+                                    className='w-[5.5rem] min-w-0 shrink-0 truncate font-medium text-[var(--ink)]'
                                     title={item.label}
                                 >
                                     {item.label}
                                 </span>
+                                <span aria-hidden='true'>·</span>
                                 <button
                                     type='button'
                                     disabled={busy}
                                     onClick={() => togglePause(item)}
                                     aria-label={`${paused ? 'Resume' : 'Pause'} ${item.label}`}
-                                    className='w-full rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50'
+                                    className='w-[3.25rem] shrink-0 rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50'
                                 >
                                     {paused ? 'Resume' : 'Pause'}
                                 </button>
-                                <span className='font-medium text-[var(--ink-soft)]'>
+                                <span aria-hidden='true'>·</span>
+                                <span className='w-[6rem] shrink-0 font-medium text-[var(--ink-soft)]'>
                                     {paused ? 'Collection paused' : 'Collecting jobs…'}
                                 </span>
-                                <span className='text-right tabular-nums'>
+                                <span className='ml-auto text-right tabular-nums'>
                                     {processed.toLocaleString()} / {total.toLocaleString()} companies ·{' '}
                                     {(current.jobs_collected ?? 0).toLocaleString()} fetched ·{' '}
                                     {(current.jobs_persisted ?? 0).toLocaleString()} saved ·{' '}
