@@ -1,9 +1,0 @@
-.next
-node_modules
-dist
-build
-coverage
-*.lock
-pnpm-lock.yaml
-public
-drizzle
