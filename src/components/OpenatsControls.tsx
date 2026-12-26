@@ -423,7 +423,7 @@ export function OpenatsControls({
                     onClick={() => addToQueue('all')}
                     className='rounded-md bg-[var(--ink)] px-3 py-1.5 text-xs font-semibold text-[var(--bg)] disabled:opacity-50'
                 >
-                    Add all companies
+                    Collect all
                 </button>
                 <div className='relative'>
                     <input

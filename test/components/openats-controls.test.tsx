@@ -308,7 +308,7 @@ describe('OpenatsControls', () => {
         render(<OpenatsControls companies={companies} watchlists={watchlists} />)
         expect(await screen.findByText('Watchlist: 500')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Validate jobs' })).toBeEnabled()
-        expect(screen.getByRole('button', { name: 'Add all companies' })).toBeEnabled()
+        expect(screen.getByRole('button', { name: 'Collect all' })).toBeEnabled()
 
         const watchlistInput = screen.getByRole('combobox', { name: 'Watchlist' })
         fireEvent.change(watchlistInput, { target: { value: '500' } })
