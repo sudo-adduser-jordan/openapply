@@ -3,6 +3,7 @@ import type {
     JobMarker,
     OpenatsDumpSummary,
     OpenatsPipelineSummary,
+    OpenatsProgress,
     OpenatsStatus,
     OpenatsValidationSummary,
     OpenatsVerifySummary,
@@ -74,6 +75,18 @@ export async function collectWatchlist(
         watchlist,
         ...options,
     })
+}
+
+export async function getOpenatsProgress(): Promise<OpenatsProgress | null> {
+    return invoke<OpenatsProgress | null>('openats_progress')
+}
+
+export async function pauseOpenatsCollection(): Promise<boolean> {
+    return invoke<boolean>('openats_pause')
+}
+
+export async function resumeOpenatsCollection(): Promise<boolean> {
+    return invoke<boolean>('openats_resume')
 }
 
 export async function cancelOpenatsCollection(): Promise<boolean> {

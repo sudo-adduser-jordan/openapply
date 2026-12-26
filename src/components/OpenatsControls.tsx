@@ -4,6 +4,8 @@ import {
     cancelOpenatsCollection,
     collectAll,
     collectCompany,
+    pauseOpenatsCollection,
+    resumeOpenatsCollection,
     dumpOpenats,
     getOpenatsStatus,
     loadOpenatsDatabase,
@@ -44,6 +46,7 @@ export function OpenatsControls({
     const [message, setMessage] = useState<string | null>(null)
     const [busy, setBusy] = useState(false)
     const [collecting, setCollecting] = useState(false)
+    const [controlBusy, setControlBusy] = useState(false)
 
     const companyDirectory = useMemo(() => {
         const seen = new Set<string>()
@@ -174,6 +177,35 @@ export function OpenatsControls({
         }
     }, [refresh])
 
+    const collectionActive = collecting || Boolean(progress && !progress.done)
+    const paused = Boolean(progress?.paused) && !progress?.done
+
+    async function togglePause() {
+        setControlBusy(true)
+        setMessage(null)
+        try {
+            const changed = paused ? await resumeOpenatsCollection() : await pauseOpenatsCollection()
+            if (!changed) setMessage('No collection is running.')
+        } catch (error) {
+            setMessage(errorMessage(error))
+        } finally {
+            setControlBusy(false)
+        }
+    }
+
+    async function cancelCollection() {
+        setControlBusy(true)
+        setMessage(null)
+        try {
+            const cancelled = await cancelOpenatsCollection()
+            if (!cancelled) setMessage('No collection is running.')
+        } catch (error) {
+            setMessage(errorMessage(error))
+        } finally {
+            setControlBusy(false)
+        }
+    }
+
     async function runAction(action: () => Promise<unknown>, label: string, isCollection = false) {
         setBusy(true)
         setMessage(null)
@@ -209,20 +241,33 @@ export function OpenatsControls({
                             : 'Loading local openats status…'}
                     </p>
                 </div>
-                <button
-                    type='button'
-                    disabled={busy}
-                    onClick={() => runAction(cancelOpenatsCollection, 'Cancel')}
-                    className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
-                >
-                    Cancel
-                </button>
+                <div className='flex items-center gap-2'>
+                    {collectionActive && (
+                        <button
+                            type='button'
+                            disabled={controlBusy}
+                            onClick={togglePause}
+                            aria-label={paused ? 'Resume collection' : 'Pause collection'}
+                            className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
+                        >
+                            {paused ? 'Resume' : 'Pause'}
+                        </button>
+                    )}
+                    <button
+                        type='button'
+                        disabled={!collectionActive || controlBusy}
+                        onClick={cancelCollection}
+                        className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
+                    >
+                        Cancel
+                    </button>
+                </div>
             </div>
 
             <div className='flex flex-wrap items-center gap-2'>
                 <button
                     type='button'
-                    disabled={busy}
+                    disabled={busy || collectionActive}
                     onClick={() =>
                         runAction(
                             () => collectAll({ concurrent: false, includeDescriptions: true }),
@@ -297,7 +342,7 @@ export function OpenatsControls({
                 </div>
                 <button
                     type='button'
-                    disabled={busy || !selectedCompany}
+                    disabled={busy || collectionActive || !selectedCompany}
                     onClick={() => {
                         if (!selectedCompany) return
                         runAction(
@@ -312,7 +357,7 @@ export function OpenatsControls({
                 </button>
                 <button
                     type='button'
-                    disabled={busy}
+                    disabled={busy || collectionActive}
                     onClick={() => runAction(() => verifyDiscoverySources(true, false), 'Verify')}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
@@ -320,7 +365,7 @@ export function OpenatsControls({
                 </button>
                 <button
                     type='button'
-                    disabled={busy}
+                    disabled={busy || collectionActive}
                     onClick={() => runAction(() => validateJobs(16, true), 'Validate jobs')}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
@@ -328,7 +373,7 @@ export function OpenatsControls({
                 </button>
                 <button
                     type='button'
-                    disabled={busy}
+                    disabled={busy || collectionActive}
                     onClick={() => runAction(() => dumpOpenats('recent'), 'Dump recent')}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
@@ -336,7 +381,7 @@ export function OpenatsControls({
                 </button>
                 <button
                     type='button'
-                    disabled={busy}
+                    disabled={busy || collectionActive}
                     onClick={() => runAction(loadOpenatsDatabase, 'Load seed data')}
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
@@ -344,12 +389,8 @@ export function OpenatsControls({
                 </button>
             </div>
 
-            {(collecting || (progress && !progress.done)) && (
-                <CollectionProgress
-                    progress={progress}
-                    active={collecting || Boolean(progress && !progress.done)}
-                    className='mt-4'
-                />
+            {collectionActive && (
+                <CollectionProgress progress={progress} active={collectionActive} className='mt-4' />
             )}
             {summary && (
                 <p className='mt-2 text-xs text-[var(--ink-soft)]'>

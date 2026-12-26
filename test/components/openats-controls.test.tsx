@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { OpenatsControls } from '@/components/OpenatsControls'
-import { collectCompany } from '@/lib/backend'
+import {
+    collectCompany,
+    pauseOpenatsCollection,
+    resumeOpenatsCollection,
+} from '@/lib/backend'
 
 const eventBus = vi.hoisted(() => {
     const listeners = new Map<string, Set<(event: { payload: unknown }) => void>>()
@@ -31,6 +35,9 @@ vi.mock('@/lib/backend', () => ({
     cancelOpenatsCollection: vi.fn(),
     collectAll: vi.fn(),
     collectCompany: vi.fn(),
+    getOpenatsProgress: vi.fn().mockResolvedValue(null),
+    pauseOpenatsCollection: vi.fn(),
+    resumeOpenatsCollection: vi.fn(),
     dumpOpenats: vi.fn(),
     getOpenatsStatus: vi.fn().mockResolvedValue({
         preview: {
@@ -125,6 +132,66 @@ describe('OpenatsControls', () => {
                 failures: 0,
                 done: true,
             })
+        })
+
+        await waitFor(() => {
+            expect(screen.queryByRole('progressbar', { name: 'Collection progress' })).not.toBeInTheDocument()
+        })
+    })
+
+    it('pauses and resumes a running collection', async () => {
+        vi.mocked(pauseOpenatsCollection).mockResolvedValue(true)
+        vi.mocked(resumeOpenatsCollection).mockResolvedValue(true)
+        render(<OpenatsControls companies={companies} />)
+        expect(await screen.findByText(/1 companies · 0 ats · 2 jobs/)).toBeInTheDocument()
+
+        const activeProgress = {
+            processed: 1,
+            total: 10,
+            jobs_collected: 4,
+            jobs_persisted: 2,
+            failures: 0,
+            ats: 'bamboohr',
+            slug: 'walmart',
+            done: false,
+            paused: false,
+        }
+        await act(async () => {
+            eventBus.emit('openats-progress', activeProgress)
+        })
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Pause collection' }))
+        await waitFor(() => {
+            expect(pauseOpenatsCollection).toHaveBeenCalled()
+        })
+
+        await act(async () => {
+            eventBus.emit('openats-progress', { ...activeProgress, paused: true })
+        })
+
+        const group = await screen.findByRole('group', { name: 'Collection progress' })
+        expect(within(group).getByText('Collection paused')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Resume collection' })).toBeInTheDocument()
+        expect(screen.getByRole('progressbar', { name: 'Collection progress' })).toHaveAttribute(
+            'aria-valuetext',
+            '10% paused',
+        )
+        expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Resume collection' }))
+        await waitFor(() => {
+            expect(resumeOpenatsCollection).toHaveBeenCalled()
+        })
+
+        await act(async () => {
+            eventBus.emit('openats-progress', activeProgress)
+        })
+
+        expect(await screen.findByRole('button', { name: 'Pause collection' })).toBeInTheDocument()
+        expect(within(group).getByText('Collecting jobs…')).toBeInTheDocument()
+
+        await act(async () => {
+            eventBus.emit('openats-progress', { ...activeProgress, done: true, paused: false })
         })
 
         await waitFor(() => {

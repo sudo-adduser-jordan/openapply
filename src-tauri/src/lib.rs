@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 
 use openapply_core::models::{JobMarker, WatchlistCategory, WatchlistCompany};
 use openats_core::database::Database;
@@ -8,7 +8,7 @@ use openats_core::error::AppError;
 use openats_core::http::HttpClient;
 use openats_core::models::Job;
 use openats_core::operations;
-use openats_core::pipeline::{PipelineProgress, PipelineSummary};
+use openats_core::pipeline::{PauseControl, PipelineProgress, PipelineSummary};
 use openats_core::validate::{
     get_ats_status, validate_company_urls, validate_job_urls, AtsStatusSummary, ValidationSummary,
 };
@@ -17,8 +17,14 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
+struct ActiveCollection {
+    cancel: CancellationToken,
+    pause: PauseControl,
+    progress: Arc<StdMutex<PipelineProgress>>,
+}
+
 struct OpenatsState {
-    active: Arc<Mutex<Option<CancellationToken>>>,
+    active: Arc<Mutex<Option<ActiveCollection>>>,
 }
 
 impl Default for OpenatsState {
@@ -224,24 +230,32 @@ async fn start_collect<F, Fut>(
     operation: F,
 ) -> Result<PipelineSummary, String>
 where
-    F: FnOnce(CancellationToken, openats_core::pipeline::ProgressCallback) -> Fut,
+    F: FnOnce(CancellationToken, PauseControl, openats_core::pipeline::ProgressCallback) -> Fut,
     Fut: std::future::Future<Output = Result<PipelineSummary, AppError>>,
 {
+    let cancel = CancellationToken::new();
+    let pause = PauseControl::new();
+    let progress_state = Arc::new(StdMutex::new(PipelineProgress::default()));
     {
         let mut active = state.active.lock().await;
         if active.is_some() {
             return Err("A collection is already running".to_string());
         }
-        *active = Some(CancellationToken::new());
+        *active = Some(ActiveCollection {
+            cancel: cancel.clone(),
+            pause: pause.clone(),
+            progress: progress_state.clone(),
+        });
     }
-    let token = {
-        let active = state.active.lock().await;
-        active.clone().unwrap_or_default()
-    };
     let app_handle = app.clone();
-    let progress: openats_core::pipeline::ProgressCallback =
-        Arc::new(move |event| emit_progress(&app_handle, event));
-    let result = operation(token, progress).await;
+    let latest_progress = progress_state.clone();
+    let progress: openats_core::pipeline::ProgressCallback = Arc::new(move |event| {
+        if let Ok(mut snapshot) = latest_progress.lock() {
+            *snapshot = event.clone();
+        }
+        emit_progress(&app_handle, event);
+    });
+    let result = operation(cancel, pause, progress).await;
     let mut active = state.active.lock().await;
     *active = None;
     result.map_err(|error| error.to_string())
@@ -260,18 +274,23 @@ async fn openats_collect_all(
     let skip = skip.unwrap_or_default();
     let concurrent = concurrent.unwrap_or(false);
     let include_descriptions = include_descriptions.unwrap_or(true);
-    start_collect(app.clone(), state, move |cancel, progress| async move {
-        operations::collect_all(
-            &db,
-            &parquet,
-            &skip,
-            concurrent,
-            include_descriptions,
-            cancel,
-            Some(progress),
-        )
-        .await
-    })
+    start_collect(
+        app.clone(),
+        state,
+        move |cancel, pause, progress| async move {
+            operations::collect_all(
+                &db,
+                &parquet,
+                &skip,
+                concurrent,
+                include_descriptions,
+                cancel,
+                pause,
+                Some(progress),
+            )
+            .await
+        },
+    )
     .await
 }
 
@@ -290,18 +309,23 @@ async fn openats_collect_company(
     let parquet = parquet_dir(&app)?;
     let concurrent = concurrent.unwrap_or(false);
     let include_descriptions = include_descriptions.unwrap_or(true);
-    start_collect(app.clone(), state, move |cancel, progress| async move {
-        operations::collect_company(
-            &db,
-            &parquet,
-            &companies,
-            concurrent,
-            include_descriptions,
-            cancel,
-            Some(progress),
-        )
-        .await
-    })
+    start_collect(
+        app.clone(),
+        state,
+        move |cancel, pause, progress| async move {
+            operations::collect_company(
+                &db,
+                &parquet,
+                &companies,
+                concurrent,
+                include_descriptions,
+                cancel,
+                pause,
+                Some(progress),
+            )
+            .await
+        },
+    )
     .await
 }
 
@@ -322,19 +346,24 @@ async fn openats_collect_ats(
     let skip = skip.unwrap_or_default();
     let concurrent = concurrent.unwrap_or(false);
     let include_descriptions = include_descriptions.unwrap_or(true);
-    start_collect(app.clone(), state, move |cancel, progress| async move {
-        operations::collect_ats(
-            &db,
-            &parquet,
-            &ats,
-            &skip,
-            concurrent,
-            include_descriptions,
-            cancel,
-            Some(progress),
-        )
-        .await
-    })
+    start_collect(
+        app.clone(),
+        state,
+        move |cancel, pause, progress| async move {
+            operations::collect_ats(
+                &db,
+                &parquet,
+                &ats,
+                &skip,
+                concurrent,
+                include_descriptions,
+                cancel,
+                pause,
+                Some(progress),
+            )
+            .await
+        },
+    )
     .await
 }
 
@@ -352,27 +381,92 @@ async fn openats_collect_watchlist(
     let skip_ats = skip_ats.unwrap_or_default();
     let concurrent = concurrent.unwrap_or(false);
     let include_descriptions = include_descriptions.unwrap_or(true);
-    start_collect(app.clone(), state, move |cancel, progress| async move {
-        operations::collect_watchlist(
-            &db,
-            &parquet,
-            watchlist.as_deref(),
-            &skip_ats,
-            concurrent,
-            include_descriptions,
-            cancel,
-            Some(progress),
-        )
-        .await
-    })
+    start_collect(
+        app.clone(),
+        state,
+        move |cancel, pause, progress| async move {
+            operations::collect_watchlist(
+                &db,
+                &parquet,
+                watchlist.as_deref(),
+                &skip_ats,
+                concurrent,
+                include_descriptions,
+                cancel,
+                pause,
+                Some(progress),
+            )
+            .await
+        },
+    )
     .await
+}
+
+#[tauri::command]
+async fn openats_progress(
+    state: State<'_, OpenatsState>,
+) -> Result<Option<PipelineProgress>, String> {
+    let progress = {
+        let guard = state.active.lock().await;
+        guard.as_ref().map(|active| active.progress.clone())
+    };
+    let Some(progress) = progress else {
+        return Ok(None);
+    };
+    let snapshot = progress
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone();
+    Ok(Some(snapshot))
+}
+
+#[tauri::command]
+async fn openats_pause(app: AppHandle, state: State<'_, OpenatsState>) -> Result<bool, String> {
+    let active = {
+        let guard = state.active.lock().await;
+        guard
+            .as_ref()
+            .map(|active| (active.pause.clone(), active.progress.clone()))
+    };
+    let Some((pause, progress)) = active else {
+        return Ok(false);
+    };
+    pause.pause();
+    let snapshot = {
+        let mut latest = progress.lock().unwrap_or_else(|error| error.into_inner());
+        latest.paused = true;
+        latest.clone()
+    };
+    emit_progress(&app, snapshot);
+    Ok(true)
+}
+
+#[tauri::command]
+async fn openats_resume(app: AppHandle, state: State<'_, OpenatsState>) -> Result<bool, String> {
+    let active = {
+        let guard = state.active.lock().await;
+        guard
+            .as_ref()
+            .map(|active| (active.pause.clone(), active.progress.clone()))
+    };
+    let Some((pause, progress)) = active else {
+        return Ok(false);
+    };
+    pause.resume();
+    let snapshot = {
+        let mut latest = progress.lock().unwrap_or_else(|error| error.into_inner());
+        latest.paused = false;
+        latest.clone()
+    };
+    emit_progress(&app, snapshot);
+    Ok(true)
 }
 
 #[tauri::command]
 async fn openats_cancel(state: State<'_, OpenatsState>) -> Result<bool, String> {
     let active = state.active.lock().await;
-    if let Some(token) = active.as_ref() {
-        token.cancel();
+    if let Some(active) = active.as_ref() {
+        active.cancel.cancel();
         Ok(true)
     } else {
         Ok(false)
@@ -522,6 +616,9 @@ pub fn run() {
             openats_collect_company,
             openats_collect_ats,
             openats_collect_watchlist,
+            openats_progress,
+            openats_pause,
+            openats_resume,
             openats_cancel,
             openats_discover_verify,
             openats_validate_jobs,

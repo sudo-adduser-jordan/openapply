@@ -10,7 +10,7 @@ use crate::error::{AppError, Result};
 use crate::http::HttpClient;
 use crate::models::{AtsType, Company};
 use crate::pipeline::{
-    deduplicate_items, run_pipeline, JobToCollect, PipelineSummary, ProgressCallback,
+    deduplicate_items, run_pipeline, JobToCollect, PauseControl, PipelineSummary, ProgressCallback,
 };
 use crate::validate::{
     ensure_known_ats, validate_company_urls, validate_job_urls, ValidationSummary,
@@ -74,6 +74,7 @@ pub async fn collect_ats(
     concurrent: bool,
     include_descriptions: bool,
     cancel: CancellationToken,
+    pause: PauseControl,
     progress: Option<ProgressCallback>,
 ) -> Result<PipelineSummary> {
     let ats_types = parse_ats_list(ats_values)?;
@@ -103,6 +104,7 @@ pub async fn collect_ats(
         concurrent,
         include_descriptions,
         cancel,
+        pause,
         progress,
     )
     .await
@@ -115,6 +117,7 @@ pub async fn collect_company(
     concurrent: bool,
     include_descriptions: bool,
     cancel: CancellationToken,
+    pause: PauseControl,
     progress: Option<ProgressCallback>,
 ) -> Result<PipelineSummary> {
     let all = all_company_items(db, &[])?;
@@ -139,6 +142,7 @@ pub async fn collect_company(
         concurrent,
         include_descriptions,
         cancel,
+        pause,
         progress,
     )
     .await
@@ -152,6 +156,7 @@ pub async fn collect_watchlist(
     concurrent: bool,
     include_descriptions: bool,
     cancel: CancellationToken,
+    pause: PauseControl,
     progress: Option<ProgressCallback>,
 ) -> Result<PipelineSummary> {
     let entries = db.read_watchlist_entries(watchlist)?;
@@ -178,6 +183,7 @@ pub async fn collect_watchlist(
         concurrent,
         include_descriptions,
         cancel,
+        pause,
         progress,
     )
     .await
@@ -190,6 +196,7 @@ pub async fn collect_all(
     concurrent: bool,
     include_descriptions: bool,
     cancel: CancellationToken,
+    pause: PauseControl,
     progress: Option<ProgressCallback>,
 ) -> Result<PipelineSummary> {
     let items = all_company_items(db, skip_ats)?;
@@ -200,6 +207,7 @@ pub async fn collect_all(
         concurrent,
         include_descriptions,
         cancel,
+        pause,
         progress,
     )
     .await

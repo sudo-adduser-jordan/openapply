@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import App from '@/App'
 import { DataProvider } from '@/data/DataProvider'
@@ -11,6 +11,9 @@ const backend = vi.hoisted(() => ({
     loadCompanies: vi.fn(),
     loadAts: vi.fn(),
     collectAll: vi.fn(),
+    getOpenatsProgress: vi.fn(),
+    pauseOpenatsCollection: vi.fn(),
+    resumeOpenatsCollection: vi.fn(),
     cancelOpenatsCollection: vi.fn(),
     collectCompany: vi.fn(),
     dumpOpenats: vi.fn(),
@@ -84,6 +87,10 @@ beforeEach(() => {
     backend.loadCompanies.mockResolvedValue([])
     backend.loadAts.mockResolvedValue([])
     backend.collectAll.mockResolvedValue(summary)
+    backend.getOpenatsProgress.mockResolvedValue(null)
+    backend.pauseOpenatsCollection.mockResolvedValue(true)
+    backend.resumeOpenatsCollection.mockResolvedValue(true)
+    backend.cancelOpenatsCollection.mockResolvedValue(true)
     backend.getOpenatsStatus.mockResolvedValue({
         preview: {
             companyCount: 1,
@@ -199,6 +206,91 @@ describe('StartCollectionPage', () => {
             resolveCollection(summary)
             await pendingCollection
         })
+    })
+
+    it('pauses and resumes a running collection', async () => {
+        let resolveCollection: (value: typeof summary) => void = () => undefined
+        const pendingCollection = new Promise<typeof summary>((resolve) => {
+            resolveCollection = resolve
+        })
+        backend.collectAll.mockReturnValueOnce(pendingCollection)
+
+        renderRoute('/jobs')
+        fireEvent.click(await screen.findByRole('button', { name: 'Start data collection' }))
+        await waitFor(() => {
+            expect(backend.collectAll).toHaveBeenCalled()
+        })
+
+        const activeProgress = {
+            processed: 2,
+            total: 100,
+            jobs_collected: 5,
+            jobs_persisted: 3,
+            failures: 1,
+            ats: 'greenhouse',
+            slug: 'acme',
+            done: false,
+            paused: false,
+        }
+        await act(async () => {
+            eventBus.emit('openats-progress', activeProgress)
+        })
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Pause collection' }))
+        await waitFor(() => {
+            expect(backend.pauseOpenatsCollection).toHaveBeenCalled()
+        })
+
+        await act(async () => {
+            eventBus.emit('openats-progress', { ...activeProgress, paused: true })
+        })
+
+        const group = await screen.findByRole('group', { name: 'Collection progress' })
+        expect(within(group).getByText('Collection paused')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Resume collection' })).toBeInTheDocument()
+        expect(screen.getByRole('progressbar', { name: 'Collection progress' })).toHaveAttribute(
+            'aria-valuetext',
+            '2% paused',
+        )
+
+        fireEvent.click(screen.getByRole('button', { name: 'Resume collection' }))
+        await waitFor(() => {
+            expect(backend.resumeOpenatsCollection).toHaveBeenCalled()
+        })
+
+        await act(async () => {
+            eventBus.emit('openats-progress', activeProgress)
+        })
+
+        expect(await screen.findByRole('button', { name: 'Pause collection' })).toBeInTheDocument()
+        expect(within(group).getByText('Collecting jobs…')).toBeInTheDocument()
+
+        await act(async () => {
+            eventBus.emit('openats-progress', { ...activeProgress, done: true, paused: false })
+            resolveCollection(summary)
+            await pendingCollection
+        })
+    })
+
+    it('restores an active paused collection on mount', async () => {
+        backend.getOpenatsProgress.mockResolvedValue({
+            processed: 4,
+            total: 10,
+            jobs_collected: 8,
+            jobs_persisted: 4,
+            failures: 0,
+            ats: 'lever',
+            slug: 'acme',
+            done: false,
+            paused: true,
+        })
+
+        renderRoute('/jobs')
+
+        expect(await screen.findByRole('button', { name: 'Resume collection' })).toBeInTheDocument()
+        const group = await screen.findByRole('group', { name: 'Collection progress' })
+        expect(within(group).getByText('Collection paused')).toBeInTheDocument()
+        expect(within(group).getByText('4 / 10 companies · 40%')).toBeInTheDocument()
     })
 
     it('keeps the Data page available with no jobs', async () => {

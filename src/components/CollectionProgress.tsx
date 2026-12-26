@@ -18,9 +18,18 @@ export function CollectionProgress({ progress, active = true, className = '' }: 
     const failures = progress?.failures ?? 0
     const hasTotal = total > 0
     const percent = hasTotal ? Math.min(100, Math.max(0, Math.round((processed / total) * 100))) : 0
-    const determining = active && (!hasTotal || (processed === 0 && !progress?.done))
+    const paused = Boolean(progress?.paused) && !progress?.done
+    const running = active && !paused
+    const determining = running && (!hasTotal || (processed === 0 && !progress?.done))
     const current = progress?.slug ? [progress.ats, progress.slug].filter(Boolean).join(' · ') : null
-    const label = progress?.done ? 'Collection finished' : active ? 'Collecting jobs…' : 'Collection paused'
+    const label = progress?.done ? 'Collection finished' : paused ? 'Collection paused' : running ? 'Collecting jobs…' : 'Collection paused'
+    const barClass = paused
+        ? 'h-full rounded-full bg-[var(--brand)] opacity-60'
+        : determining
+          ? 'h-full rounded-full bg-[var(--brand)] collection-progress-indeterminate'
+          : running
+            ? 'h-full rounded-full bg-[var(--brand)] collection-progress-fill'
+            : 'h-full rounded-full bg-[var(--brand)]'
 
     return (
         <div
@@ -42,13 +51,11 @@ export function CollectionProgress({ progress, active = true, className = '' }: 
                 aria-valuemin={0}
                 aria-valuemax={hasTotal ? total : undefined}
                 aria-valuenow={hasTotal ? processed : undefined}
-                aria-valuetext={hasTotal ? `${percent}%` : 'Collecting'}
+                aria-valuetext={hasTotal ? `${percent}%${paused ? ' paused' : ''}` : paused ? 'Paused' : 'Collecting'}
                 className='mt-3 h-2 w-full overflow-hidden rounded-full bg-[var(--paper-3)]'
             >
                 <div
-                    className={`h-full rounded-full bg-[var(--brand)] ${
-                        determining ? 'collection-progress-indeterminate' : 'collection-progress-fill'
-                    }`}
+                    className={barClass}
                     style={determining ? undefined : { width: `${percent}%` }}
                 />
             </div>

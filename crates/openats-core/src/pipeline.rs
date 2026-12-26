@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use futures_util::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, watch, Mutex};
 use tokio_util::sync::CancellationToken;
 
 use crate::collectors::registry::get_collector;
@@ -40,6 +40,8 @@ pub struct PipelineProgress {
     pub error: Option<String>,
     #[serde(default)]
     pub done: bool,
+    #[serde(default)]
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -53,6 +55,54 @@ pub struct PipelineSummary {
 }
 
 pub type ProgressCallback = Arc<dyn Fn(PipelineProgress) + Send + Sync>;
+
+#[derive(Debug, Clone)]
+pub struct PauseControl {
+    sender: watch::Sender<bool>,
+}
+
+impl Default for PauseControl {
+    fn default() -> Self {
+        let (sender, _) = watch::channel(false);
+        Self { sender }
+    }
+}
+
+impl PauseControl {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn pause(&self) {
+        self.sender.send_replace(true);
+    }
+
+    pub fn resume(&self) {
+        self.sender.send_replace(false);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        *self.sender.borrow()
+    }
+
+    pub async fn wait_if_paused(&self, cancel: &CancellationToken) {
+        let mut receiver = self.sender.subscribe();
+        loop {
+            let paused = *receiver.borrow_and_update();
+            if !paused || cancel.is_cancelled() {
+                return;
+            }
+            tokio::select! {
+                changed = receiver.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+                _ = cancel.cancelled() => return,
+            }
+        }
+    }
+}
 
 fn lock_progress(
     state: &Arc<StdMutex<PipelineProgress>>,
@@ -139,6 +189,7 @@ pub async fn run_pipeline(
     concurrent: bool,
     include_descriptions: bool,
     cancel: CancellationToken,
+    pause: PauseControl,
     progress: Option<ProgressCallback>,
 ) -> Result<PipelineSummary> {
     let start = std::time::Instant::now();
@@ -146,6 +197,7 @@ pub async fn run_pipeline(
     let limiters = Arc::new(Mutex::new(HashMap::new()));
     let progress_state = Arc::new(StdMutex::new(PipelineProgress {
         total,
+        paused: pause.is_paused(),
         ..Default::default()
     }));
     emit_snapshot(&progress, &progress_state);
@@ -153,6 +205,7 @@ pub async fn run_pipeline(
     let db_clone = db.clone();
     let writer_state = progress_state.clone();
     let writer_progress = progress.clone();
+    let writer_pause = pause.clone();
     let writer = tokio::spawn(async move {
         let mut persisted = 0usize;
         while let Some(batch) = receiver.recv().await {
@@ -163,11 +216,19 @@ pub async fn run_pipeline(
             match db_clone.insert_jobs(&batch) {
                 Ok(()) => {
                     persisted += count;
-                    lock_progress(&writer_state).jobs_persisted = persisted;
+                    {
+                        let mut state = lock_progress(&writer_state);
+                        state.jobs_persisted = persisted;
+                        state.paused = writer_pause.is_paused();
+                    }
                     emit_snapshot(&writer_progress, &writer_state);
                 }
                 Err(error) => {
-                    lock_progress(&writer_state).error = Some(error.to_string());
+                    {
+                        let mut state = lock_progress(&writer_state);
+                        state.error = Some(error.to_string());
+                        state.paused = writer_pause.is_paused();
+                    }
                     emit_snapshot(&writer_progress, &writer_state);
                 }
             }
@@ -180,6 +241,7 @@ pub async fn run_pipeline(
     let mut failures = 0usize;
     let mut cancelled = false;
     let concurrency = if concurrent { CONCURRENCY } else { 1 };
+    let report_pause = pause.clone();
     let report = |processed: usize,
                   jobs_collected: usize,
                   failures: usize,
@@ -194,15 +256,22 @@ pub async fn run_pipeline(
             state.ats = Some(item.ats.as_str().to_string());
             state.slug = Some(item.slug.clone());
             state.error = error;
+            state.paused = report_pause.is_paused();
         }
         emit_snapshot(&progress, &progress_state);
     };
     if concurrent {
         let mut stream = stream::iter(items.into_iter().map(|item| {
             let limiters = limiters.clone();
+            let pause = pause.clone();
+            let cancel = cancel.clone();
             async move {
+                pause.wait_if_paused(&cancel).await;
+                if cancel.is_cancelled() {
+                    return (item, None);
+                }
                 let result = fetch_company(&item, &limiters, include_descriptions).await;
-                (item, result)
+                (item, Some(result))
             }
         }))
         .buffer_unordered(concurrency);
@@ -211,6 +280,9 @@ pub async fn run_pipeline(
                 cancelled = true;
                 break;
             }
+            let Some(result) = result else {
+                continue;
+            };
             let mut error = None;
             match result {
                 Ok(jobs) => {
@@ -229,6 +301,7 @@ pub async fn run_pipeline(
         }
     } else {
         for item in items {
+            pause.wait_if_paused(&cancel).await;
             if cancel.is_cancelled() {
                 cancelled = true;
                 break;
@@ -262,6 +335,7 @@ pub async fn run_pipeline(
         state.jobs_collected = jobs_collected;
         state.jobs_persisted = persisted;
         state.failures = failures;
+        state.paused = false;
         state.done = true;
     }
     emit_snapshot(&progress, &progress_state);
@@ -284,4 +358,54 @@ pub fn deduplicate_items(items: Vec<JobToCollect>) -> Vec<JobToCollect> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pause_control_blocks_until_resumed() {
+        let pause = PauseControl::new();
+        pause.pause();
+        let cancel = CancellationToken::new();
+        let waiter = {
+            let pause = pause.clone();
+            let cancel = cancel.clone();
+            tokio::spawn(async move {
+                pause.wait_if_paused(&cancel).await;
+                true
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!waiter.is_finished());
+        pause.resume();
+        let result = tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result);
+    }
+
+    #[tokio::test]
+    async fn pause_control_exits_when_cancelled() {
+        let pause = PauseControl::new();
+        pause.pause();
+        let cancel = CancellationToken::new();
+        let waiter = {
+            let pause = pause.clone();
+            let cancel = cancel.clone();
+            tokio::spawn(async move {
+                pause.wait_if_paused(&cancel).await;
+                true
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        cancel.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result);
+    }
 }
