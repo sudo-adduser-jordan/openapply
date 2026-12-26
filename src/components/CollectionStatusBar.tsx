@@ -106,7 +106,7 @@ export function CollectionStatusBar() {
                         <div key={item.key} role='group' aria-label={`Collection ${item.label}`}>
                             <div className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-[11px] text-[var(--ink-mute)] md:grid-cols-[5.5rem_3.25rem_6rem_minmax(0,1fr)]'>
                                 <span
-                                    className='min-w-0 truncate text-right font-medium text-[var(--ink)]'
+                                    className='min-w-0 truncate font-medium text-[var(--ink)]'
                                     title={item.label}
                                 >
                                     {item.label}
