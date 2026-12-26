@@ -33,6 +33,8 @@ export function ManifestFilterableGrid({
         return q ? matching : matching.slice(0, maxItems)
     }, [filter, cards, maxItems])
 
+    if (cards.length === 0) return null
+
     const visibleCount = filtered.length
     const colsLg = 3
     const spacerCountLg = (colsLg - (visibleCount % colsLg)) % colsLg
