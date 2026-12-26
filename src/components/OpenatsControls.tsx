@@ -1,10 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { listen } from '@tauri-apps/api/event'
+import { useMemo, useState } from 'react'
 import {
     cancelOpenatsCollection,
     dumpOpenats,
-    getOpenatsStatus,
-    loadOpenatsDatabase,
     pauseOpenatsCollection,
     resumeOpenatsCollection,
     startOpenatsCollection,
@@ -13,12 +10,7 @@ import {
 } from '@/lib/backend'
 import { useOpenatsCollections } from '@/hooks/useOpenatsCollections'
 import { useOpenatsProgress } from '@/hooks/useOpenatsProgress'
-import type {
-    OpenatsProgress,
-    OpenatsStatus,
-    SqliteTableRow,
-    WatchlistCategory,
-} from '@/types'
+import type { SqliteTableRow, WatchlistCategory } from '@/types'
 import { CollectionProgress } from './CollectionProgress'
 
 function errorMessage(error: unknown): string {
@@ -55,7 +47,6 @@ export function OpenatsControls({
     companies?: SqliteTableRow[]
     watchlists?: WatchlistCategory[]
 } = {}) {
-    const [status, setStatus] = useState<OpenatsStatus | null>(null)
     const progress = useOpenatsProgress()
     const { collections, applySnapshot } = useOpenatsCollections()
     const [companyQuery, setCompanyQuery] = useState('')
@@ -244,44 +235,6 @@ export function OpenatsControls({
         }
     }
 
-    const refresh = useCallback(async () => {
-        try {
-            setStatus(await getOpenatsStatus())
-        } catch (error) {
-            setMessage(errorMessage(error))
-        }
-    }, [])
-
-    useEffect(() => {
-        void refresh()
-        let cancelled = false
-        let unlisten: (() => void) | undefined
-        let statusTimer: ReturnType<typeof setTimeout> | null = null
-        listen<OpenatsProgress>('openats-progress', (event) => {
-            if (cancelled) return
-            if (event.payload.done) {
-                void refresh()
-                return
-            }
-            if (statusTimer === null) {
-                statusTimer = setTimeout(() => {
-                    statusTimer = null
-                    void refresh()
-                }, 1000)
-            }
-        })
-            .then((fn) => {
-                if (cancelled) fn()
-                else unlisten = fn
-            })
-            .catch(() => undefined)
-        return () => {
-            cancelled = true
-            unlisten?.()
-            if (statusTimer !== null) clearTimeout(statusTimer)
-        }
-    }, [refresh])
-
     const activeJobs = collections?.active ?? []
     const collectionActive = activeJobs.length > 0 || Boolean(progress && !progress.done)
     const paused =
@@ -356,7 +309,6 @@ export function OpenatsControls({
             } else {
                 setMessage(`${label} complete`)
             }
-            await refresh()
         } catch (error) {
             setMessage(errorMessage(error))
         } finally {
@@ -368,33 +320,30 @@ export function OpenatsControls({
         <section className='mb-12 rounded-xl border border-[var(--line)] bg-[var(--paper)] p-5'>
             <div className='mb-4 flex flex-wrap items-center justify-between gap-3'>
                 <div>
-                    <h2 className='text-lg font-semibold'>Local collection</h2>
-                    <p className='text-xs text-[var(--muted)]'>
-                        {status
-                            ? `${status.preview.companyCount.toLocaleString()} companies · ${(status.preview.atsCount ?? 0).toLocaleString()} ats · ${status.preview.jobCount.toLocaleString()} jobs · ${status.preview.watchlists.length} watchlists`
-                            : 'Loading local openats status…'}
-                    </p>
+                    <h2 className='text-lg font-semibold'>Collection</h2>
                 </div>
                 <div className='flex items-center gap-2'>
                     {collectionActive && (
-                        <button
-                            type='button'
-                            disabled={controlBusy}
-                            onClick={togglePause}
-                            aria-label={paused ? 'Resume collection' : 'Pause collection'}
-                            className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
-                        >
-                            {paused ? 'Resume' : 'Pause'}
-                        </button>
+                        <>
+                            <button
+                                type='button'
+                                disabled={controlBusy}
+                                onClick={togglePause}
+                                aria-label={paused ? 'Resume collection' : 'Pause collection'}
+                                className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
+                            >
+                                {paused ? 'Resume' : 'Pause'}
+                            </button>
+                            <button
+                                type='button'
+                                disabled={controlBusy}
+                                onClick={cancelCollection}
+                                className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
+                            >
+                                Cancel
+                            </button>
+                        </>
                     )}
-                    <button
-                        type='button'
-                        disabled={!collectionActive || controlBusy}
-                        onClick={cancelCollection}
-                        className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
-                    >
-                        Cancel
-                    </button>
                 </div>
             </div>
 
@@ -577,14 +526,6 @@ export function OpenatsControls({
                     className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
                 >
                     Dump recent
-                </button>
-                <button
-                    type='button'
-                    disabled={busy}
-                    onClick={() => runAction(loadOpenatsDatabase, 'Load seed data')}
-                    className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
-                >
-                    Load seed data
                 </button>
             </div>
 

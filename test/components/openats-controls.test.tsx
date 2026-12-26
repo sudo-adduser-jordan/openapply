@@ -66,9 +66,10 @@ describe('OpenatsControls', () => {
         eventBus.reset()
     })
 
-    it('renders status when atsCount is absent from an older backend', async () => {
+    it('hides cancel control when no collection is running', () => {
         render(<OpenatsControls />)
-        expect(await screen.findByText(/1 companies · 0 ats · 2 jobs/)).toBeInTheDocument()
+        expect(screen.getByRole('heading', { name: 'Collection' })).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
     })
 
     it('suggests companies while typing and only starts a selected suggestion', async () => {
@@ -97,7 +98,7 @@ describe('OpenatsControls', () => {
             last_finished: null,
         })
         render(<OpenatsControls companies={companies} />)
-        expect(await screen.findByText(/1 companies · 0 ats · 2 jobs/)).toBeInTheDocument()
+        expect(await screen.findByRole('combobox', { name: 'Company' })).toBeInTheDocument()
 
         const input = screen.getByRole('combobox', { name: 'Company' })
         const collectButton = screen.getByRole('button', { name: 'Collect company' })
@@ -121,7 +122,7 @@ describe('OpenatsControls', () => {
 
     it('shows live progress while a collection is running', async () => {
         render(<OpenatsControls companies={companies} />)
-        expect(await screen.findByText(/1 companies · 0 ats · 2 jobs/)).toBeInTheDocument()
+        expect(await screen.findByRole('heading', { name: 'Collection' })).toBeInTheDocument()
 
         await act(async () => {
             eventBus.emit('openats-progress', {
@@ -160,7 +161,7 @@ describe('OpenatsControls', () => {
         vi.mocked(pauseOpenatsCollection).mockResolvedValue(true)
         vi.mocked(resumeOpenatsCollection).mockResolvedValue(true)
         render(<OpenatsControls companies={companies} />)
-        expect(await screen.findByText(/1 companies · 0 ats · 2 jobs/)).toBeInTheDocument()
+        expect(await screen.findByRole('heading', { name: 'Collection' })).toBeInTheDocument()
 
         const activeProgress = {
             processed: 1,
@@ -260,7 +261,7 @@ describe('OpenatsControls', () => {
             last_finished: null,
         })
         render(<OpenatsControls companies={companies} watchlists={watchlists} />)
-        expect(await screen.findByText(/1 companies · 0 ats · 2 jobs/)).toBeInTheDocument()
+        expect(await screen.findByRole('combobox', { name: 'Watchlist' })).toBeInTheDocument()
 
         const input = screen.getByRole('combobox', { name: 'Watchlist' })
         const addButton = screen.getByRole('button', { name: 'Collect watchlist' })
