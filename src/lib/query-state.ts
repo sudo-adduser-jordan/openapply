@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router'
 
 interface ValueParser<T> {
@@ -97,41 +98,47 @@ export function useQueryState<T>(
     config?: QueryParser<T> | StringQueryOptions | { defaultValue?: T; clearOnDefault?: boolean },
 ): [T | string, SetQueryState<T | string>] {
     const [searchParams, setSearchParams] = useSearchParams()
-    const parser: QueryParser<T | string> = isParser(config)
-        ? (config as QueryParser<T | string>)
-        : withDefault<T | string, T | string>(
-              stringBase as unknown as ValueParser<T | string>,
-              (config && 'defaultValue' in config ? config.defaultValue : '') ?? ('' as T | string),
-          )
+    const customParser = isParser(config) ? (config as QueryParser<T | string>) : null
+    const stringDefault =
+        !customParser && config && 'defaultValue' in config
+            ? ((config.defaultValue as T | string | undefined) ?? ('' as T | string))
+            : ('' as T | string)
+    const parser = useMemo<QueryParser<T | string>>(
+        () => customParser ?? withDefault<T | string, T | string>(stringBase as unknown as ValueParser<T | string>, stringDefault),
+        [customParser, stringDefault],
+    )
     const clearOnDefault = !config || !('clearOnDefault' in config) || config.clearOnDefault !== false
     const rawValue = searchParams.get(key)
-    const value = parser.parse(rawValue)
+    const value = useMemo(() => parser.parse(rawValue), [parser, rawValue])
 
-    const setValue = (next: T | string | ((previous: T | string) => T | string) | null) => {
-        setSearchParams(
-            (previousParams) => {
-                const params = new URLSearchParams(previousParams)
-                const current = parser.parse(params.get(key))
-                const resolved = typeof next === 'function' ? (next as (previous: T | string) => T | string)(current) : next
-                if (resolved === null || resolved === undefined) {
-                    params.delete(key)
+    const setValue = useCallback<SetQueryState<T | string>>(
+        (next) => {
+            setSearchParams(
+                (previousParams) => {
+                    const params = new URLSearchParams(previousParams)
+                    const current = parser.parse(params.get(key))
+                    const resolved = typeof next === 'function' ? (next as (previous: T | string) => T | string)(current) : next
+                    if (resolved === null || resolved === undefined) {
+                        params.delete(key)
+                        return params
+                    }
+                    const serialized = parser.serialize(resolved)
+                    const defaultValueSerialized = parser.serialize(parser.defaultValue)
+                    if (
+                        serialized === null ||
+                        (clearOnDefault && (valuesEqual(resolved, parser.defaultValue) || serialized === defaultValueSerialized))
+                    ) {
+                        params.delete(key)
+                    } else {
+                        params.set(key, serialized)
+                    }
                     return params
-                }
-                const serialized = parser.serialize(resolved)
-                const defaultValueSerialized = parser.serialize(parser.defaultValue)
-                if (
-                    serialized === null ||
-                    (clearOnDefault && (valuesEqual(resolved, parser.defaultValue) || serialized === defaultValueSerialized))
-                ) {
-                    params.delete(key)
-                } else {
-                    params.set(key, serialized)
-                }
-                return params
-            },
-            { replace: true },
-        )
-    }
+                },
+                { replace: true },
+            )
+        },
+        [clearOnDefault, key, parser, setSearchParams],
+    )
 
     return [value, setValue]
 }

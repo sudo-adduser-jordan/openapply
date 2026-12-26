@@ -22,6 +22,16 @@ type Job = JobMarker
 
 const PAGE_SIZE = 50
 
+const AGE_FILTER_PARSER = parseAsInteger.withDefault(null as unknown as number)
+const COMPANIES_PARSER = parseAsArrayOf(parseAsString)
+const EXCLUDE_COMPANIES_PARSER = parseAsArrayOf(parseAsString)
+const REMOTE_ONLY_PARSER = parseAsBoolean.withDefault(false)
+const MIN_SALARY_PARSER = parseAsInteger
+const EXPERIENCE_PARSER = parseAsString
+const LOCATIONS_PARSER = parseAsArrayOf(parseAsString)
+const WATCHLIST_ONLY_PARSER = parseAsBoolean.withDefault(false)
+const PAGE_PARSER = parseAsInteger.withDefault(1)
+
 type SortOption = 'location' | 'title' | 'company' | 'recent' | 'experience' | 'salary'
 
 const chipColors: Record<string, { color: string; bg: string; text: string }> = {
@@ -136,7 +146,7 @@ function parseSearchText(searchText: string): ParsedSearch {
 }
 
 export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: AllJobsListProps) {
-    const [ageFilter, setAgeFilter] = useQueryState('age', parseAsInteger.withDefault(null as unknown as number))
+    const [ageFilter, setAgeFilter] = useQueryState('age', AGE_FILTER_PARSER)
     const [localSearchText, setLocalSearchText, debouncedSearchText] = useSyncedSearchParam('search')
     const [sortBy, setSortBy] = useState<SortOption>('recent')
     const [isPending, startTransition] = useTransition()
@@ -145,13 +155,13 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
         if (nowProp === undefined) setNow(Date.now())
     }, [nowProp])
     const [filterOpen, setFilterOpen] = useState(false)
-    const [companies, setCompanies] = useQueryState('companies', parseAsArrayOf(parseAsString))
-    const [excludeCompanies, setExcludeCompanies] = useQueryState('exclude', parseAsArrayOf(parseAsString))
-    const [remoteOnly, setRemoteOnly] = useQueryState('remote', parseAsBoolean.withDefault(false))
-    const [minSalary, setMinSalary] = useQueryState('minSalary', parseAsInteger)
-    const [experience, setExperience] = useQueryState('exp', parseAsString)
-    const [locations, setLocations] = useQueryState('locations', parseAsArrayOf(parseAsString))
-    const [watchlistOnly, setWatchlistOnly] = useQueryState('watchlist', parseAsBoolean.withDefault(false))
+    const [companies, setCompanies] = useQueryState('companies', COMPANIES_PARSER)
+    const [excludeCompanies, setExcludeCompanies] = useQueryState('exclude', EXCLUDE_COMPANIES_PARSER)
+    const [remoteOnly, setRemoteOnly] = useQueryState('remote', REMOTE_ONLY_PARSER)
+    const [minSalary, setMinSalary] = useQueryState('minSalary', MIN_SALARY_PARSER)
+    const [experience, setExperience] = useQueryState('exp', EXPERIENCE_PARSER)
+    const [locations, setLocations] = useQueryState('locations', LOCATIONS_PARSER)
+    const [watchlistOnly, setWatchlistOnly] = useQueryState('watchlist', WATCHLIST_ONLY_PARSER)
     const { savedCompanyNames } = useSavedCompanies()
     const defaultLocationsSet = useRef(false)
     useEffect(() => {
@@ -161,7 +171,6 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
         }
     }, [locations, setLocations])
 
-    console.log('[AllJobsList] jobs.length:', jobs.length, 'first:', jobs[0]?.company, '/', jobs[0]?.title, 'now:', now)
     const extra = useMemo(
         () => ({
             companies,
@@ -352,27 +361,35 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
     }, [jobsWithTimestamps, parsedSearch, sortBy, ageFilter, extra, savedCompanyNames, now])
 
     // Pagination — slice the filtered/sorted set (no nested scroll container).
-    const [page, setPage] = useQueryState('page', parseAsInteger.withDefault(1))
+    const [page, setPage] = useQueryState('page', PAGE_PARSER)
     const totalPages = Math.max(1, Math.ceil(processedJobs.length / PAGE_SIZE))
     const currentPage = Math.min(Math.max(1, page ?? 1), totalPages)
     const pageJobs = processedJobs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
     const topRef = useRef<HTMLDivElement>(null)
 
-    useEffect(() => {
-        console.log('[AllJobsList] hydrated — jobs.length:', jobs.length, 'first:', jobs[0]?.company, '/', jobs[0]?.title, 'now:', now)
-    }, [jobs, now])
-
     // Reset to page 1 when the result set changes (search / sort / filters).
-    const didMountRef = useRef(false)
+    const filterSignature = JSON.stringify([
+        debouncedSearchText,
+        sortBy,
+        ageFilter,
+        companies,
+        excludeCompanies,
+        locations,
+        remoteOnly,
+        minSalary,
+        experience,
+        watchlistOnly,
+    ])
+    const lastFilterSignatureRef = useRef(filterSignature)
     useEffect(() => {
-        if (didMountRef.current) {
+        if (lastFilterSignatureRef.current === filterSignature) return
+        lastFilterSignatureRef.current = filterSignature
+        if (page !== 1) {
             startTransition(() => {
                 setPage(1)
             })
-        } else {
-            didMountRef.current = true
         }
-    }, [debouncedSearchText, sortBy, ageFilter, extra, setPage])
+    }, [filterSignature, page, setPage])
 
     const goToPage = (p: number) => {
         const next = Math.min(Math.max(1, p), totalPages)
