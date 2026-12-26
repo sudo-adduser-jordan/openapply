@@ -41,7 +41,7 @@ export function CollectionStatusBar() {
 
     return (
         <div
-            className='-mx-6 -mb-3.5 mt-3 border-t border-dotted border-[var(--line)] px-6 py-2'
+            className='-mx-6 -mb-3.5 mt-3 border-b border-dotted border-[var(--line)] px-6 py-2'
             aria-label='Collection status'
         >
             <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-[var(--ink-mute)]'>

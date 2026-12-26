@@ -36,7 +36,7 @@ export function PageHeader({ rightAction, showNav = true, showCollectionProgress
     }, [menuOpen, closeMenu])
 
     return (
-        <header className='lab-header sticky top-0 z-50 bg-[color:var(--shell)]/90 backdrop-blur-md px-6 py-3.5 border-b-2 border-dotted border-[color:var(--line-strong)]'>
+        <header className='lab-header sticky top-0 z-50 bg-[color:var(--shell)]/90 backdrop-blur-md px-6 py-3.5 border-t-2 border-dotted border-[color:var(--line-strong)]'>
             <div className='flex items-center justify-between gap-6'>
                 <Link
                     to='/'
