@@ -21,7 +21,7 @@ export default function LandingPage() {
                                 autoFocus
                                 className='group inline-flex items-center gap-2 rounded-full bg-[color:var(--brand)] px-6 py-3 text-[15px] font-semibold text-white transition-colors hover:bg-[color:var(--brand-deep)]'
                             >
-                                OpenApply
+                                Apply Now
                                 <ArrowRightIcon className='size-4 transition-transform group-hover:translate-x-1' aria-hidden='true' />
                             </Link>
                             <a
