@@ -1,6 +1,5 @@
 'use client'
 
-import Link from 'next/link'
 import clsx from 'clsx'
 import { formatJobDate } from '@/utils/format'
 import { formatExperience, formatSalary } from '@/utils/format'
@@ -79,20 +78,18 @@ export function JobListItem({
                     <MapPinIcon width={12} height={12} className='md:w-[14px] md:h-[14px]' />
                     {locationChildren ?? job.location}
                 </div>
-                {formatSalary(job) && (
-                    <span className='text-[var(--emerald)] font-medium'>{formatSalary(job)}</span>
-                )}
+                {formatSalary(job) && <span className='text-[var(--emerald)] font-medium'>{formatSalary(job)}</span>}
             </div>
 
             <div className='flex items-center gap-2 flex-wrap'>
-                <Link
+                <a
                     href={addUtmParams(job.url)}
                     target='_blank'
                     rel='noopener noreferrer'
                     className='inline-flex items-center gap-1 px-[10px] py-0.5 bg-[var(--paper-3)] text-[var(--ink)] no-underline rounded-md text-[11px] md:text-[12px] font-medium border border-[var(--line)] transition-[border-color,background-color] duration-200 ease-in-out hover:bg-[var(--paper-2)] hover:border-[var(--line-strong)]'
                 >
                     View Job
-                </Link>
+                </a>
                 {bottomActions}
             </div>
         </div>

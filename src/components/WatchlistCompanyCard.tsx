@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from 'react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { SaveCompanyButton } from '@/components/SaveCompanyButton'
 import { generateCompanySlug } from '@/utils/format'
@@ -39,7 +39,7 @@ export function WatchlistCompanyCard({ name, allJobs, activeCategory }: Watchlis
     return (
         <div className='group flex items-center justify-between gap-1 rounded-lg border border-[var(--line)] bg-[var(--paper-3)] px-3 py-2 hover:bg-[var(--hover-bg)] transition-colors'>
             <Link
-                href={`/jobs/${slug}`}
+                to={`/jobs/${slug}`}
                 className='text-[12px] font-medium text-[var(--ink)] no-underline hover:text-blue-400 transition-colors truncate min-w-0'
             >
                 {name}
@@ -50,9 +50,7 @@ export function WatchlistCompanyCard({ name, allJobs, activeCategory }: Watchlis
                         New
                     </span>
                 )}
-                {!activeCategory && jobs.length > 0 && (
-                    <span className='text-[10px] text-[var(--ink-mute)]'>{jobs.length}</span>
-                )}
+                {!activeCategory && jobs.length > 0 && <span className='text-[10px] text-[var(--ink-mute)]'>{jobs.length}</span>}
                 <SaveCompanyButton name={name} slug={slug} variant='icon' />
             </div>
         </div>

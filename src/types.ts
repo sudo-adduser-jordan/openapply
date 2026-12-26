@@ -137,5 +137,3 @@ export interface UseSavedCompaniesReturn {
     removeFromList: (name: string, listId: string) => void
     refresh: () => void
 }
-
-

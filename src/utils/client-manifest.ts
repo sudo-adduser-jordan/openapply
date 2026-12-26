@@ -1,6 +1,6 @@
 import type { JobMarker, WatchlistCategory } from '@/types'
 
-const PARQUET_BASE = 'https://github.com/sudo-adduser-jordan/openats/raw/refs/heads/dev/data/parquet'
+const PARQUET_BASE = 'https://github.com/sudo-adduser-jordan/openats/raw/refs/heads/main/data/parquet'
 
 export interface CardData {
     name: string
@@ -105,10 +105,28 @@ export function computeManifest(jobs: JobMarker[], watchlistTotalCompanies: numb
             companies: { columns: ['ats', 'name', 'slug', 'url', 'raw'] },
             jobs: {
                 columns: [
-                    'url', 'title', 'company', 'ats_type', 'ats_id', 'location', 'is_remote',
-                    'salary_min', 'salary_max', 'salary_currency', 'salary_period', 'salary_summary',
-                    'employment_type', 'department', 'team', 'description', 'posted_at',
-                    'requisition_id', 'apply_url', 'commitment', 'raw', 'country_iso',
+                    'url',
+                    'title',
+                    'company',
+                    'ats_type',
+                    'ats_id',
+                    'location',
+                    'is_remote',
+                    'salary_min',
+                    'salary_max',
+                    'salary_currency',
+                    'salary_period',
+                    'salary_summary',
+                    'employment_type',
+                    'department',
+                    'team',
+                    'description',
+                    'posted_at',
+                    'requisition_id',
+                    'apply_url',
+                    'commitment',
+                    'raw',
+                    'country_iso',
                 ],
             },
             watchlist: { columns: ['ats', 'company_name', 'company_slug', 'notes', 'created_at'] },

@@ -34,7 +34,6 @@ export function ListPopover({
     setCreating,
     onClose,
 }: ListPopoverProps) {
-
     return (
         <div
             ref={popoverRef}
@@ -77,7 +76,10 @@ export function ListPopover({
                         value={newListName}
                         onChange={setNewListName}
                         onCreate={handleCreateList}
-                        onCancel={() => { setCreating(false); setNewListName('') }}
+                        onCancel={() => {
+                            setCreating(false)
+                            setNewListName('')
+                        }}
                         autoFocus
                         className='w-full rounded-md border border-[var(--line)] bg-[var(--bg)] px-2 py-1 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-mute)] outline-none focus:border-blue-400/50'
                     />
@@ -115,7 +117,7 @@ export function ListPopover({
                     }}
                     className='flex w-full items-center gap-2 border-t border-[var(--line)] px-3 py-2 text-[12px] text-[var(--ink-mute)] hover:text-[var(--ink)] hover:bg-[var(--hover-bg)] transition-colors rounded-b-xl'
                 >
-                <PlusIcon width={12} height={12} />
+                    <PlusIcon width={12} height={12} />
                     New List
                 </button>
             )}

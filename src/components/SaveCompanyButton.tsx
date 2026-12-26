@@ -24,19 +24,25 @@ const variantStyles = {
         showText: false,
     },
     button: {
-        mainButton: 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-l-full text-[12px] font-medium border border-r-0 transition-[border-color,background-color] duration-200 ease-in-out',
+        mainButton:
+            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-l-full text-[12px] font-medium border border-r-0 transition-[border-color,background-color] duration-200 ease-in-out',
         mainButtonActive: 'bg-blue-500/20 text-blue-400 border-blue-500/30 hover:bg-blue-500/30 hover:border-blue-500/40',
-        mainButtonInactive: 'bg-[color-mix(in_oklab,var(--fg)_8%,transparent)] text-[var(--ink-mute)] border-[var(--line)] hover:bg-[color-mix(in_oklab,var(--fg)_12%,transparent)] hover:border-[var(--line-strong)]',
-        dropdownButton: 'inline-flex items-center px-1.5 py-1.5 rounded-r-full text-[12px] font-medium border transition-[border-color,background-color] duration-200 ease-in-out',
+        mainButtonInactive:
+            'bg-[color-mix(in_oklab,var(--fg)_8%,transparent)] text-[var(--ink-mute)] border-[var(--line)] hover:bg-[color-mix(in_oklab,var(--fg)_12%,transparent)] hover:border-[var(--line-strong)]',
+        dropdownButton:
+            'inline-flex items-center px-1.5 py-1.5 rounded-r-full text-[12px] font-medium border transition-[border-color,background-color] duration-200 ease-in-out',
         starSize: 14,
         starClass: '',
         showText: true,
     },
     compact: {
-        mainButton: 'inline-flex items-center gap-1 px-[10px] py-0.5 text-[11px] md:text-[12px] font-medium rounded-l-full border-r-0 border transition-[border-color,background-color] duration-200 ease-in-out',
+        mainButton:
+            'inline-flex items-center gap-1 px-[10px] py-0.5 text-[11px] md:text-[12px] font-medium rounded-l-full border-r-0 border transition-[border-color,background-color] duration-200 ease-in-out',
         mainButtonActive: 'bg-blue-500/20 text-blue-400 border-blue-500/30 hover:bg-blue-500/30 hover:border-blue-500/40',
-        mainButtonInactive: 'bg-[color-mix(in_oklab,var(--fg)_8%,transparent)] text-[var(--ink-mute)] border-[var(--line)] hover:bg-[color-mix(in_oklab,var(--fg)_12%,transparent)] hover:border-[var(--line-strong)]',
-        dropdownButton: 'inline-flex items-center px-1 py-0.5 rounded-r-full text-[11px] md:text-[12px] font-medium border transition-[border-color,background-color] duration-200 ease-in-out',
+        mainButtonInactive:
+            'bg-[color-mix(in_oklab,var(--fg)_8%,transparent)] text-[var(--ink-mute)] border-[var(--line)] hover:bg-[color-mix(in_oklab,var(--fg)_12%,transparent)] hover:border-[var(--line-strong)]',
+        dropdownButton:
+            'inline-flex items-center px-1 py-0.5 rounded-r-full text-[11px] md:text-[12px] font-medium border transition-[border-color,background-color] duration-200 ease-in-out',
         starSize: 10,
         starClass: 'md:w-[11px] md:h-[11px]',
         showText: true,

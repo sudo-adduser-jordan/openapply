@@ -2,90 +2,49 @@
 
 ## Overview
 
-Job board viewer that fetches parquet files from GitHub and renders them in the browser.
+OpenApply is a Tauri 2 desktop app. React renders the existing OpenApply interface; Rust downloads and parses parquet datasets and exposes them through Tauri commands. The original Next.js app is archived in `v1/` and is not part of the new desktop build.
 
 ## Tech Stack
 
-- Next.js 16 (App Router), React 19, TypeScript
-- Tailwind CSS v4
-- parquet-wasm + apache-arrow for parquet parsing
+- Tauri 2, Rust, Cargo workspace
+- React 19, TypeScript, Vite, React Router (hash router)
+- Tailwind CSS v4, local Fontsource fonts
+- Rust core crate: `arrow`, `parquet`, `reqwest`, `tokio`
+- Tests: Vitest + Testing Library + jsdom; Rust unit tests
 
 ## Commands
 
-- `npm run dev` — start dev server
-- `npm run build` — production build
+- `npm run tauri dev` — run the desktop app
+- `npm run dev` — run the frontend without the Tauri runtime (data commands are unavailable)
+- `npm run build` — type-check and build frontend assets
+- `npm run tauri build` — build the desktop package
+- `npm test` — run frontend tests
 - `npm run lint` — run ESLint
-- `npm test` — run all tests
-- `npm run test:watch` — watch mode
-- `npx fallow` — lints
+- `npm run typecheck` — run TypeScript
+- `cargo test -p openapply-core` — run Rust parser and cache tests
+- `cargo check --workspace` — check all Rust code
+- `task check` — run all checks
 
 ## Conventions
 
-- Use the App Router (`src/app/`)
-- Components go in `src/components/`
-- API routes in `src/app/api/` — server-side parquet fetching and parsing
-- Parquet parsing utilities in `src/utils/parquet.ts`
-- Types in `src/types.ts`
-- Use Tailwind CSS v4 with `tw-animate-css` for animations
-- Images in `public/` — favicons, icons, and static SVGs
-- Tests in `test/` — Vitest + @testing-library/react + jsdom (config in `vitest.config.ts`)
+- Routes live in `src/pages/` and are registered in `src/App.tsx`.
+- Components are in `src/components/`; hooks in `src/hooks/`.
+- Use the `@/` alias for `src/`.
+- All network access and parquet parsing belong in Rust (`crates/openapply-core`). Do not fetch datasets from frontend code.
+- Tauri commands are exposed from `src-tauri/src/lib.rs`. Keep the command surface limited to known datasets and validated actions.
+- Dataset files are fixed in `crates/openapply-core/src/datasets.rs`. Cache data under the Tauri app cache directory; keep the 15-minute freshness policy and stale-cache offline fallback unless intentionally changing behavior.
+- External links are intercepted in `src/lib/external-links.ts` and opened only through the Rust `open_external` command, which permits only `http` and `https`.
+- Local storage keys and hooks remain browser-side: saved jobs, applied jobs, and custom watchlists.
+- `src/data/DataProvider.tsx` loads jobs and watchlists once at startup. Route components read data through `JobsGate` / `JobsAndWatchlistsGate`.
+- Query-string filters use the local `src/lib/query-state.ts` API; keep parsers compatible with existing URLs such as `#/jobs?companies=Ashby&remote=true`.
+- Tests live in `test/` and run with jsdom; route-dependent components need a `MemoryRouter` wrapper.
+- `v1/` is the frozen previous implementation. Do not include it in new build or lint commands.
 
-## Parquet Schemas
+## Data Flow
 
-Data source: `sudo-adduser-jordan/openats` — parquet files hosted on GitHub.
+1. Frontend invokes `load_jobs` and `load_watchlists`.
+2. Rust downloads the fixed parquet file into `<app-cache>/datasets/` when the cache is missing or stale.
+3. Rust parses rows into `JobMarker` and `WatchlistCategory` models and serializes them to the frontend.
+4. TypeScript filters and formats the in-memory data for each page.
 
-### jobs_recent.parquet
-
-| Column            | Type    | Description                           |
-| ----------------- | ------- | ------------------------------------- |
-| `url`             | string  | Job listing URL                       |
-| `title`           | string  | Job title                             |
-| `company`         | string  | Company name                          |
-| `ats_type`        | string  | ATS platform (e.g. lever, greenhouse) |
-| `ats_id`          | string  | ATS-internal job ID                   |
-| `location`        | string  | Job location                          |
-| `is_remote`       | boolean | Remote job flag                       |
-| `salary_min`      | number  | Minimum salary                        |
-| `salary_max`      | number  | Maximum salary                        |
-| `salary_currency` | string  | Salary currency (e.g. USD)            |
-| `salary_period`   | string  | Salary period (yearly, hourly)        |
-| `salary_summary`  | string  | Raw salary text                       |
-| `employment_type` | string  | Employment type (full-time, contract) |
-| `department`      | string  | Department name                       |
-| `team`            | string  | Team name                             |
-| `description`     | string  | Job description (markdown)            |
-| `posted_at`       | string  | ISO date posted                       |
-| `requisition_id`  | string  | Requisition ID                        |
-| `apply_url`       | string  | Direct apply URL                      |
-| `commitment`      | string  | Commitment level                      |
-| `country_iso`     | string  | Country ISO code                      |
-
-### companies.parquet
-
-| Column | Type   | Description             |
-| ------ | ------ | ----------------------- |
-| `ats`  | string | ATS platform name       |
-| `name` | string | Company name            |
-| `slug` | string | URL-safe company slug   |
-| `url`  | string | Company career page URL |
-| `raw`  | string | Raw scraped data        |
-
-### watchlists/*.parquet
-
-| Column         | Type   | Description             |
-| -------------- | ------ | ----------------------- |
-| `ats`          | string | ATS platform name       |
-| `company_name` | string | Company name            |
-| `company_slug` | string | URL-safe company slug   |
-| `notes`        | string | Notes about the company |
-| `created_at`   | string | ISO timestamp           |
-
-### ats.parquet
-
-| Column | Type   | Description       |
-| ------ | ------ | ----------------- |
-| `ats`  | string | ATS platform name |
-| `name` | string | Display name      |
-| `slug` | string | URL-safe slug     |
-| `url`  | string | ATS URL           |
-| `raw`  | string | Raw scraped data  |
+Source data comes from `sudo-adduser-jordan/openats` parquet files on GitHub. Job and watchlist schemas are documented in `v1/AGENTS.md`.

@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import { Link } from 'react-router'
 import { PageHeader } from './PageHeader'
 import { Footer } from './Footer'
 
@@ -43,7 +43,7 @@ export function NotFoundPage({ code, title, message, actions }: { code?: string;
                         {actions.map((a, i) => (
                             <Link
                                 key={a.href}
-                                href={a.href}
+                                to={a.href}
                                 className={
                                     i === 0
                                         ? 'inline-flex items-center justify-center rounded-md bg-[var(--ink)] px-4 py-2 text-[13px] font-medium text-[var(--bg)] no-underline transition-opacity hover:opacity-90'

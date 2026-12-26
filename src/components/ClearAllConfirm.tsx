@@ -14,10 +14,7 @@ export function ClearAllConfirm({ message, onClear, confirmLabel = 'Clear All' }
 
     return (
         <div className='relative'>
-            <button
-                onClick={() => setOpen(true)}
-                className='text-[11px] text-red-400/80 hover:text-red-400 transition-colors font-medium'
-            >
+            <button onClick={() => setOpen(true)} className='text-[11px] text-red-400/80 hover:text-red-400 transition-colors font-medium'>
                 {confirmLabel}
             </button>
             <ConfirmDialog

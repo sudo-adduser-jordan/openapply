@@ -10,7 +10,7 @@ const baseJob: JobMarker = {
     ats_id: '123',
     id: '456',
     lat: 0,
-    lng: 0,
+    lon: 0,
 }
 
 beforeEach(() => {

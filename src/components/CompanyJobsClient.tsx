@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo } from 'react'
-import { useParams } from 'next/navigation'
+import { useParams } from 'react-router'
 import { AllJobsList } from './AllJobsList'
 import type { JobMarker } from '@/types'
 
@@ -16,7 +16,10 @@ export function CompanyJobsClient({ jobs, now }: CompanyJobsClientProps) {
 
     const filteredJobs = useMemo(() => {
         return jobs.filter((job) => {
-            const slug = job.company.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+            const slug = job.company
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
             return slug === companySlug
         })
     }, [jobs, companySlug])

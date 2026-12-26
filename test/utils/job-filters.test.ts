@@ -11,7 +11,7 @@ const baseJob: JobMarker = {
     ats_id: '',
     id: '',
     lat: 0,
-    lng: 0,
+    lon: 0,
 }
 
 describe('isRemoteJob', () => {

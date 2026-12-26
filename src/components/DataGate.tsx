@@ -1,0 +1,65 @@
+import type { ReactNode } from 'react'
+import { useData, type Resource } from '@/data/DataProvider'
+import { PageHeader } from './PageHeader'
+import { Footer } from './Footer'
+
+export function DataState({ loading, error, onRetry }: { loading: boolean; error: string | null; onRetry: () => void }) {
+    return (
+        <div className='flex min-h-screen flex-col bg-[var(--bg)] text-[var(--ink)]'>
+            <PageHeader />
+            <main className='flex flex-1 items-center justify-center px-6 py-16'>
+                {loading ? (
+                    <div role='status' className='flex flex-col items-center gap-3 text-center'>
+                        <span
+                            aria-hidden='true'
+                            className='size-6 animate-spin rounded-full border-2 border-[var(--line-strong)] border-t-[var(--brand)]'
+                        />
+                        <p className='text-sm text-[var(--ink-mute)]'>Loading job data…</p>
+                    </div>
+                ) : (
+                    <div role='alert' className='w-full max-w-md text-center'>
+                        <h1 className='text-xl font-semibold text-[var(--ink)]'>Couldn&apos;t load job data</h1>
+                        <p className='mt-2 text-sm text-[var(--ink-mute)]'>
+                            {error ?? 'The data service did not respond. Check your connection and try again.'}
+                        </p>
+                        <button
+                            type='button'
+                            onClick={onRetry}
+                            className='mt-5 inline-flex items-center justify-center rounded-md bg-[var(--ink)] px-4 py-2 text-[13px] font-medium text-[var(--bg)] transition-opacity hover:opacity-90'
+                        >
+                            Try again
+                        </button>
+                    </div>
+                )}
+            </main>
+            <Footer />
+        </div>
+    )
+}
+
+function Gate<T>({ resource, children }: { resource: Resource<T>; children: (data: T) => ReactNode }) {
+    if (resource.data === null) {
+        return <DataState loading={resource.loading} error={resource.error} onRetry={resource.retry} />
+    }
+    return children(resource.data)
+}
+
+export function JobsGate({ children }: { children: (jobs: import('@/types').JobMarker[]) => ReactNode }) {
+    const { jobs } = useData()
+    return <Gate resource={jobs}>{children}</Gate>
+}
+
+export function JobsAndWatchlistsGate({
+    children,
+}: {
+    children: (jobs: import('@/types').JobMarker[], watchlists: import('@/types').WatchlistCategory[]) => ReactNode
+}) {
+    const { jobs, watchlists } = useData()
+    if (jobs.data === null) {
+        return <DataState loading={jobs.loading} error={jobs.error} onRetry={jobs.retry} />
+    }
+    if (watchlists.data === null) {
+        return <DataState loading={watchlists.loading} error={watchlists.error} onRetry={watchlists.retry} />
+    }
+    return children(jobs.data, watchlists.data)
+}

@@ -11,8 +11,7 @@ export function filterJobsBySearch(jobs: JobMarker[], searchText: string): JobMa
 
     return jobs.filter((job) =>
         searchTerms.every(
-            (term) =>
-                matchesSearchTerm(job.title, term) || matchesSearchTerm(job.company, term) || matchesSearchTerm(job.location, term),
+            (term) => matchesSearchTerm(job.title, term) || matchesSearchTerm(job.company, term) || matchesSearchTerm(job.location, term),
         ),
     )
 }

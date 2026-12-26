@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import { Link } from 'react-router'
 import { Checkmark, Bookmark, GithubIcon, Database } from './icons'
 
 const SITE = {
@@ -90,7 +90,7 @@ export function IconNavLinks({ items = NAV_ITEMS }: { items?: NavItem[] } = {}) 
                     </>
                 )
                 return item.internal ? (
-                    <Link key={item.label} href={item.href} className={className}>
+                    <Link key={item.label} to={item.href} className={className}>
                         {inner}
                     </Link>
                 ) : (

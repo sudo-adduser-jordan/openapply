@@ -1,6 +1,6 @@
 'use client'
 
-import Link from 'next/link'
+import { Link } from 'react-router'
 import clsx from 'clsx'
 import { formatExperience, formatSalary, formatJobDate, addUtmParams, getCountry } from '@/utils/format'
 import type { JobMarker } from '@/types'
@@ -88,7 +88,7 @@ export function JobItemRow({
                                 {compIncluded ? '✓' : compExcluded ? '−' : '+'}
                             </button>
                             <Link
-                                href={`/jobs?companies=${encodeURIComponent(job.company)}`}
+                                to={`/jobs?companies=${encodeURIComponent(job.company)}`}
                                 className='shrink-0 font-medium uppercase tracking-wide no-underline transition-colors hover:text-[var(--violet-deep)]'
                             >
                                 {job.company}
@@ -105,9 +105,7 @@ export function JobItemRow({
             </div>
 
             <div className='flex shrink-0 items-center gap-2'>
-                {salary && (
-                    <span className='hidden text-[12.5px] font-medium text-[var(--emerald)] sm:inline'>{salary}</span>
-                )}
+                {salary && <span className='hidden text-[12.5px] font-medium text-[var(--emerald)] sm:inline'>{salary}</span>}
                 {formattedDate && (
                     <span
                         className={clsx(

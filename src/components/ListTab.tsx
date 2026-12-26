@@ -46,7 +46,10 @@ export function ListTab({
                         value={renameValue}
                         onChange={(e) => onRenameChange(e.target.value)}
                         onKeyDown={(e) => {
-                            if (e.key === 'Enter') { e.preventDefault(); onFinishRename() }
+                            if (e.key === 'Enter') {
+                                e.preventDefault()
+                                onFinishRename()
+                            }
                             if (e.key === 'Escape') onCancelRename()
                         }}
                         onBlur={onFinishRename}
@@ -58,7 +61,10 @@ export function ListTab({
                 <div
                     onClick={onSelect}
                     onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect() }
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            onSelect()
+                        }
                     }}
                     role='button'
                     tabIndex={0}
@@ -70,20 +76,26 @@ export function ListTab({
                     )}
                 >
                     <span>{list.name}</span>
-                    <span className={clsx('text-[10px]', isActive ? 'text-blue-400/70' : 'text-[var(--ink-mute)]')}>
-                        {count}
-                    </span>
+                    <span className={clsx('text-[10px]', isActive ? 'text-blue-400/70' : 'text-[var(--ink-mute)]')}>{count}</span>
                     {!isActive && list.id !== DEFAULT_LIST_ID && (
                         <>
                             <button
-                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); onStartRename() }}
+                                onClick={(e) => {
+                                    e.preventDefault()
+                                    e.stopPropagation()
+                                    onStartRename()
+                                }}
                                 className='ml-0.5 opacity-0 group-hover:opacity-100 transition-opacity text-[var(--ink-mute)] hover:text-[var(--ink)]'
                                 aria-label={`Rename ${list.name}`}
                             >
                                 <PencilIcon width={10} height={10} />
                             </button>
                             <button
-                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); onConfirmDelete() }}
+                                onClick={(e) => {
+                                    e.preventDefault()
+                                    e.stopPropagation()
+                                    onConfirmDelete()
+                                }}
                                 className='ml-0.5 opacity-0 group-hover:opacity-100 transition-opacity text-[var(--ink-mute)] hover:text-red-400'
                                 aria-label={`Delete ${list.name}`}
                             >
@@ -99,13 +111,21 @@ export function ListTab({
                     <p className='text-[11px] text-[var(--ink)] mb-2 px-1'>Delete &ldquo;{list.name}&rdquo;?</p>
                     <div className='flex gap-1.5 justify-end'>
                         <button
-                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); onCancelDelete() }}
+                            onClick={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                onCancelDelete()
+                            }}
                             className='px-2 py-0.5 text-[11px] text-[var(--ink-mute)] hover:text-[var(--ink)] rounded-md transition-colors'
                         >
                             Cancel
                         </button>
                         <button
-                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); onDelete() }}
+                            onClick={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                onDelete()
+                            }}
                             className='px-2 py-0.5 text-[11px] font-medium text-white bg-red-500/60 hover:bg-red-500/80 rounded-md transition-colors'
                         >
                             Delete

@@ -68,7 +68,7 @@ describe('formatSalary', () => {
             ats_id: '',
             id: '',
             lat: 0,
-            lng: 0,
+            lon: 0,
         }
         expect(formatSalary(job)).toBeNull()
     })
@@ -82,7 +82,7 @@ describe('formatSalary', () => {
             ats_id: '',
             id: '',
             lat: 0,
-            lng: 0,
+            lon: 0,
             salary_summary: '$200,000-$300,000',
         }
         expect(formatSalary(job)).toBe('$200K - $300K')

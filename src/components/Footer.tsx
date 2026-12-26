@@ -1,4 +1,4 @@
-import Link from 'next/link'
+import { Link } from 'react-router'
 import { OpenApplyLockup } from './OpenApplyLogo'
 import { IconNavLinks, FOOTER_NAV_ITEMS } from './IconNavLinks'
 import { ThemeToggle } from './ThemeToggle'
@@ -11,7 +11,7 @@ export function Footer() {
             <div className='flex flex-wrap items-center justify-between gap-x-6 gap-y-3'>
                 <div className='flex items-center gap-2'>
                     <Link
-                        href='/'
+                        to='/'
                         aria-label='OpenApply home'
                         className='inline-flex items-center rounded-md transition-opacity hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--brand)]'
                     >

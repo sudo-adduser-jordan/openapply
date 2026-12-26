@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useMemo, useEffect, useTransition, useRef, useCallback } from 'react'
-import { useQueryState, parseAsInteger, parseAsString, parseAsBoolean, parseAsArrayOf } from 'nuqs'
+import { useQueryState, parseAsInteger, parseAsString, parseAsBoolean, parseAsArrayOf } from '@/lib/query-state'
 import { getSalaryValue } from '@/utils/format'
 import { fuzzyMatch } from '@/utils/fuzzy-match'
 import { SearchField } from './SearchField'
@@ -21,8 +21,6 @@ import { FilterIcon } from './icons'
 type Job = JobMarker
 
 const PAGE_SIZE = 50
-
-
 
 type SortOption = 'location' | 'title' | 'company' | 'recent' | 'experience' | 'salary'
 
@@ -147,12 +145,12 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
         if (nowProp === undefined) setNow(Date.now())
     }, [nowProp])
     const [filterOpen, setFilterOpen] = useState(false)
-    const [companies, setCompanies] = useQueryState('companies', parseAsArrayOf(parseAsString).withDefault([]))
-    const [excludeCompanies, setExcludeCompanies] = useQueryState('exclude', parseAsArrayOf(parseAsString).withDefault([]))
+    const [companies, setCompanies] = useQueryState('companies', parseAsArrayOf(parseAsString))
+    const [excludeCompanies, setExcludeCompanies] = useQueryState('exclude', parseAsArrayOf(parseAsString))
     const [remoteOnly, setRemoteOnly] = useQueryState('remote', parseAsBoolean.withDefault(false))
     const [minSalary, setMinSalary] = useQueryState('minSalary', parseAsInteger)
     const [experience, setExperience] = useQueryState('exp', parseAsString)
-    const [locations, setLocations] = useQueryState('locations', parseAsArrayOf(parseAsString).withDefault([]))
+    const [locations, setLocations] = useQueryState('locations', parseAsArrayOf(parseAsString))
     const [watchlistOnly, setWatchlistOnly] = useQueryState('watchlist', parseAsBoolean.withDefault(false))
     const { savedCompanyNames } = useSavedCompanies()
     const defaultLocationsSet = useRef(false)
@@ -192,7 +190,7 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
         setExcludeCompanies(Array.from(exc))
     }
 
-	const handleSearchKeyDown = useCallback(
+    const handleSearchKeyDown = useCallback(
         (e: React.KeyboardEvent<HTMLInputElement>) => {
             if (e.key !== 'Enter') return
             const text = localSearchText
@@ -254,7 +252,7 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
         let filtered: JobWithTimestamp[] = jobsWithTimestamps
         const effectiveAge = parsedSearch.age !== null ? parsedSearch.age : ageFilter
 
-		if (effectiveAge !== null && now) {
+        if (effectiveAge !== null && now) {
             const cutoff = now - effectiveAge * 24 * 60 * 60 * 1000
             filtered = filtered.filter((job) => {
                 const timestamp = job._dateTimestamp

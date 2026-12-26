@@ -435,5 +435,3 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
         </div>
     )
 }
-
-

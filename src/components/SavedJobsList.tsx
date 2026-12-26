@@ -115,14 +115,7 @@ export function SavedJobsList({ jobs }: SavedJobsListProps) {
                                                 <span className='sm:hidden'>{getCountry(job.location)}</span>
                                             </>
                                         }
-                                        actions={
-                                            <SaveJobButton
-                                                atsId={job.ats_id}
-                                                name={job.title}
-                                                company={job.company}
-                                                variant='icon'
-                                            />
-                                        }
+                                        actions={<SaveJobButton atsId={job.ats_id} name={job.title} company={job.company} variant='icon' />}
                                     />
                                 ))}
                             </div>

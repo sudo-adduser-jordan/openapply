@@ -2,116 +2,118 @@ version: '3'
 
 method: checksum
 
-dotenv:
-  - .env.local
-  - .env
-
-vars:
-  NEXT_DIR: .next
-
 tasks:
-  default:
-    desc: Show available tasks
-    cmds:
-      - task --list
-    silent: true
+    default:
+        desc: Show available tasks
+        cmds:
+            - task --list
+        silent: true
 
-  install:
-    desc: Install npm dependencies
-    aliases:
-      - setup
-    sources:
-      - package.json
-      - package-lock.json
-    generates:
-      - node_modules/.package-lock.json
-    preconditions:
-      - sh: command -v npm >/dev/null 2>&1
-        msg: npm is required
-    cmds:
-      - npm install
+    install:
+        desc: Install frontend dependencies
+        aliases:
+            - setup
+        sources:
+            - package.json
+            - package-lock.json
+        generates:
+            - node_modules/.package-lock.json
+        preconditions:
+            - sh: command -v npm >/dev/null 2>&1
+              msg: npm is required
+            - sh: command -v cargo >/dev/null 2>&1
+              msg: Rust and Cargo are required
+        cmds:
+            - npm install
 
-  dev:
-    desc: Start the Next.js development server
-    deps: [install]
-    cmds:
-      - 'npm run dev{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
+    dev:
+        desc: Start the Tauri desktop app in development
+        deps: [install]
+        cmds:
+            - 'npm run tauri -- dev{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}'
 
-  build:
-    desc: Build the app for production
-    deps: [install]
-    sources:
-      - src/**/*
-      - public/**/*
-      - package.json
-      - package-lock.json
-      - next.config.ts
-      - tsconfig.json
-      - postcss.config.mjs
-      - middleware.ts
-    generates:
-      - '{{.NEXT_DIR}}/BUILD_ID'
-    cmds:
-      - npm run build
+    dev-web:
+        desc: Start the frontend without the Tauri runtime
+        deps: [install]
+        cmds:
+            - 'npm run dev{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
 
-  start:
-    desc: Serve the production build
-    deps: [build]
-    cmds:
-      - 'npm run start{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
+    build:
+        desc: Build the desktop application
+        deps: [install]
+        sources:
+            - src/**/*
+            - public/**/*
+            - index.html
+            - package.json
+            - vite.config.ts
+            - tsconfig.json
+            - src-tauri/src/**/*
+            - src-tauri/tauri.conf.json
+            - src-tauri/Cargo.toml
+            - src-tauri/icons/**/*
+            - crates/**/*
+        cmds:
+            - 'npm run tauri -- build{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}'
 
-  lint:
-    desc: Run ESLint
-    deps: [install]
-    cmds:
-      - 'npm run lint{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
+    build-web:
+        desc: Build the frontend assets
+        deps: [install]
+        cmds:
+            - 'npm run build{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
 
-  fallow:
-    desc: Run fallow checks
-    deps: [install]
-    cmds:
-      - 'npx fallow{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}'
+    test:
+        desc: Run frontend tests
+        deps: [install]
+        cmds:
+            - 'npm test{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
 
-  typecheck:
-    desc: Type-check with TypeScript
-    deps: [install]
-    cmds:
-      - 'npx tsc --noEmit{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}'
+    test-rust:
+        desc: Run Rust core tests
+        cmds:
+            - 'cargo test -p openapply-core{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
 
-  format:
-    desc: Format files with Prettier
-    deps: [install]
-    cmds:
-      - 'npm run format{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
+    lint:
+        desc: Run ESLint
+        deps: [install]
+        cmds:
+            - 'npm run lint{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
 
-  format-check:
-    desc: Check formatting with Prettier
-    deps: [install]
-    cmds:
-      - 'npm run format:check{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
+    typecheck:
+        desc: Type-check the frontend
+        deps: [install]
+        cmds:
+            - 'npm run typecheck{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
 
-  test:
-    desc: Run tests once
-    deps: [install]
-    cmds:
-      - 'npm test{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
+    rust-check:
+        desc: Check the complete Rust workspace
+        cmds:
+            - cargo check --workspace
 
-  test-watch:
-    desc: Run tests in watch mode
-    deps: [install]
-    cmds:
-      - 'npm run test:watch{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
+    format:
+        desc: Format frontend and Rust sources
+        cmds:
+            - npm run format
+            - cargo fmt --all
 
-  check:
-    desc: Run all checks
-    deps:
-      - lint
-      - fallow
-      - typecheck
-      - format-check
-      - test
+    format-check:
+        desc: Check frontend and Rust formatting
+        deps: [install]
+        cmds:
+            - npm run format:check
+            - cargo fmt --all -- --check
 
-  clean:
-    desc: Remove build and test artifacts
-    cmds:
-      - rm -rf .next out coverage .fallow .parquet-cache
+    check:
+        desc: Run all checks
+        deps:
+            - lint
+            - typecheck
+            - format-check
+            - test
+            - test-rust
+            - rust-check
+
+    clean:
+        desc: Remove generated build artifacts
+        cmds:
+            - rm -rf dist coverage target src-tauri/gen .task

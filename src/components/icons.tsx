@@ -30,7 +30,15 @@ export function Briefcase(props: SVGProps<SVGSVGElement>) {
 
 export function Bookmark(props: SVGProps<SVGSVGElement>) {
     return (
-        <svg viewBox='0 0 24 24' fill='currentColor' stroke='currentColor' strokeWidth={2} strokeLinecap='round' strokeLinejoin='round' {...props}>
+        <svg
+            viewBox='0 0 24 24'
+            fill='currentColor'
+            stroke='currentColor'
+            strokeWidth={2}
+            strokeLinecap='round'
+            strokeLinejoin='round'
+            {...props}
+        >
             <path d='M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z' />
         </svg>
     )
@@ -174,7 +182,15 @@ export function DownloadIcon(props: SVGProps<SVGSVGElement>) {
 
 export function ArrowRightIcon(props: SVGProps<SVGSVGElement>) {
     return (
-        <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth={2.25} strokeLinecap='round' strokeLinejoin='round' {...props}>
+        <svg
+            viewBox='0 0 24 24'
+            fill='none'
+            stroke='currentColor'
+            strokeWidth={2.25}
+            strokeLinecap='round'
+            strokeLinejoin='round'
+            {...props}
+        >
             <path d='M5 12h14' />
             <path d='m12 5 7 7-7 7' />
         </svg>
@@ -191,7 +207,15 @@ export function MinusIcon(props: SVGProps<SVGSVGElement>) {
 
 export function ChevronLeftIcon(props: SVGProps<SVGSVGElement>) {
     return (
-        <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth={2.2} strokeLinecap='round' strokeLinejoin='round' {...props}>
+        <svg
+            viewBox='0 0 24 24'
+            fill='none'
+            stroke='currentColor'
+            strokeWidth={2.2}
+            strokeLinecap='round'
+            strokeLinejoin='round'
+            {...props}
+        >
             <path d='m15 18-6-6 6-6' />
         </svg>
     )
@@ -199,7 +223,15 @@ export function ChevronLeftIcon(props: SVGProps<SVGSVGElement>) {
 
 export function ChevronRightIcon(props: SVGProps<SVGSVGElement>) {
     return (
-        <svg viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth={2.2} strokeLinecap='round' strokeLinejoin='round' {...props}>
+        <svg
+            viewBox='0 0 24 24'
+            fill='none'
+            stroke='currentColor'
+            strokeWidth={2.2}
+            strokeLinecap='round'
+            strokeLinejoin='round'
+            {...props}
+        >
             <path d='m9 18 6-6-6-6' />
         </svg>
     )

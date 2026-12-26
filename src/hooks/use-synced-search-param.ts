@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { useQueryState } from 'nuqs'
+import { useQueryState } from '@/lib/query-state'
 import { useDebounce } from './use-debounce'
 
 export function useSyncedSearchParam(

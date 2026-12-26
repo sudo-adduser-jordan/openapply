@@ -101,7 +101,9 @@ function getActiveListId(): string {
             const data = getWatchlistData()
             if (data.lists[stored]) return stored
         }
-    } catch {}
+    } catch {
+        return DEFAULT_LIST_ID
+    }
     return DEFAULT_LIST_ID
 }
 

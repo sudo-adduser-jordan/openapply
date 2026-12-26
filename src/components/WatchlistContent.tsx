@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { ClearAllConfirm } from '@/components/ClearAllConfirm'
 import { ListNameInput } from '@/components/ListNameInput'
-import Link from 'next/link'
+import { Link } from 'react-router'
 import { useSavedCompanies } from '@/hooks/use-saved-companies'
 import type { JobMarker, WatchlistItem } from '@/types'
 import type { WatchlistCategory } from '@/types'
@@ -64,8 +64,6 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
     const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null)
 
     const activeItems = useMemo(() => itemsForList(activeListId), [itemsForList, activeListId])
-
-    const activeCompanyNames = useMemo(() => activeItems.map((item) => item.name), [activeItems])
 
     const activeCategory = activeCategoryId ? (categories.find((c) => c.id === activeCategoryId) ?? null) : null
 
@@ -148,8 +146,14 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
                             renameValue={renameValue}
                             onRenameChange={setRenameValue}
                             onFinishRename={handleFinishRename}
-                            onCancelRename={() => { setRenamingListId(null); setRenameValue('') }}
-                            onSelect={() => { setActiveListId(list.id); setActiveCategoryId(null) }}
+                            onCancelRename={() => {
+                                setRenamingListId(null)
+                                setRenameValue('')
+                            }}
+                            onSelect={() => {
+                                setActiveListId(list.id)
+                                setActiveCategoryId(null)
+                            }}
                             onStartRename={() => handleStartRename(list)}
                             showDelete={showDelete}
                             onConfirmDelete={() => setConfirmDeleteId(list.id)}
@@ -183,11 +187,17 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
                             value={newListName}
                             onChange={setNewListName}
                             onCreate={handleCreateList}
-                            onCancel={() => { setCreating(false); setNewListName('') }}
+                            onCancel={() => {
+                                setCreating(false)
+                                setNewListName('')
+                            }}
                             className='w-24 bg-transparent text-[12px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-mute)]'
                         />
                         <button
-                            onClick={() => { setCreating(false); setNewListName('') }}
+                            onClick={() => {
+                                setCreating(false)
+                                setNewListName('')
+                            }}
                             className='text-[var(--ink-mute)] hover:text-[var(--ink)] transition-colors'
                         >
                             <XIcon width={12} height={12} />
@@ -195,7 +205,10 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
                     </div>
                 ) : (
                     <button
-                        onClick={() => { setCreating(true); setNewListName('') }}
+                        onClick={() => {
+                            setCreating(true)
+                            setNewListName('')
+                        }}
                         className='inline-flex items-center gap-1 rounded-md border border-dashed border-[var(--line)] px-3 py-1 text-[12px] text-[var(--ink-mute)] hover:text-[var(--ink)] hover:border-[var(--ink-soft)] transition-colors shrink-0'
                     >
                         <PlusIcon width={12} height={12} />
@@ -250,7 +263,7 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
                     </p>
                     <div className='flex gap-3'>
                         <Link
-                            href='/companies'
+                            to='/companies'
                             className='inline-flex items-center gap-2 px-4 py-2 bg-[var(--paper-3)] text-[var(--ink)] rounded-md border border-[var(--line)] text-[13px] font-medium no-underline transition-[border-color,background-color] duration-200 hover:bg-[var(--hover-bg)]'
                         >
                             Browse Companies

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useMemo, useEffect } from 'react'
-import { useQueryState } from 'nuqs'
+import { useQueryState } from '@/lib/query-state'
 import clsx from 'clsx'
 import { fuzzyMatch } from '@/utils/fuzzy-match'
 import type { CompanyWithMetadata } from '@/types'

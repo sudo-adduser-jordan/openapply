@@ -16,7 +16,10 @@ export function CategoryTab({ cat, isActive, onSelect }: CategoryTabProps) {
             role='button'
             tabIndex={0}
             onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect() }
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onSelect()
+                }
             }}
             className={clsx(
                 'inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors whitespace-nowrap border cursor-pointer shrink-0',
@@ -26,9 +29,7 @@ export function CategoryTab({ cat, isActive, onSelect }: CategoryTabProps) {
             )}
         >
             <span>{cat.name}</span>
-            <span className={clsx('text-[10px]', isActive ? 'text-violet-400/70' : 'text-[var(--ink-mute)]')}>
-                {cat.companies.length}
-            </span>
+            <span className={clsx('text-[10px]', isActive ? 'text-violet-400/70' : 'text-[var(--ink-mute)]')}>{cat.companies.length}</span>
         </div>
     )
 }

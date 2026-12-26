@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback, useEffect, useRef } from 'react'
-import Link from 'next/link'
+import { Link } from 'react-router'
 import { OpenApplyLockup } from './OpenApplyLogo'
 import { IconNavLinks, MOBILE_NAV_ITEMS } from './IconNavLinks'
 import { XIcon, MenuIcon } from './icons'
@@ -35,7 +35,7 @@ export function PageHeader({ rightAction, showNav = true }: PageHeaderProps) {
         <header className='lab-header sticky top-0 z-50 bg-[color:var(--shell)]/90 backdrop-blur-md px-6 py-3.5 border-b-2 border-dotted border-[color:var(--line-strong)]'>
             <div className='flex items-center justify-between gap-6'>
                 <Link
-                    href='/'
+                    to='/'
                     aria-label='OpenApply home'
                     className='inline-flex items-center rounded-md transition-opacity hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--brand)]'
                 >
@@ -55,11 +55,7 @@ export function PageHeader({ rightAction, showNav = true }: PageHeaderProps) {
                             aria-label={menuOpen ? 'Close menu' : 'Open menu'}
                             aria-expanded={menuOpen}
                         >
-                            {menuOpen ? (
-                                <XIcon width={20} height={20} />
-                            ) : (
-                                <MenuIcon width={20} height={20} />
-                            )}
+                            {menuOpen ? <XIcon width={20} height={20} /> : <MenuIcon width={20} height={20} />}
                         </button>
                     )}
                 </div>
@@ -85,7 +81,7 @@ export function PageHeader({ rightAction, showNav = true }: PageHeaderProps) {
                                     </>
                                 )
                                 return item.internal ? (
-                                    <Link key={item.label} href={item.href} className={linkClass} onClick={closeMenu}>
+                                    <Link key={item.label} to={item.href} className={linkClass} onClick={closeMenu}>
                                         {inner}
                                     </Link>
                                 ) : (
