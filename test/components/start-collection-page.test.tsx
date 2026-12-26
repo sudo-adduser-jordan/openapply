@@ -163,7 +163,6 @@ describe('StartCollectionPage', () => {
         expect(bar).toHaveAttribute('aria-valuenow', '2')
         expect(bar).toHaveAttribute('aria-valuemax', '100')
         expect(screen.getByText('2 / 100 companies · 2%')).toBeInTheDocument()
-        expect(screen.getByText('Jobs fetched').closest('div')).toHaveTextContent('Jobs fetched5')
         expect(screen.getByText('Jobs saved').closest('div')).toHaveTextContent('Jobs saved3')
         expect(screen.getByText('Failures').closest('div')).toHaveTextContent('Failures1')
         expect(screen.getByText('greenhouse · acme')).toBeInTheDocument()

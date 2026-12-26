@@ -156,6 +156,71 @@ fn seeds_companies_watchlists_and_ats_without_jobs() {
 }
 
 #[test]
+fn keeps_unmatched_watchlist_rows_and_same_company_in_multiple_watchlists() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(dir.path().join("openats.db"));
+    db.initialize().unwrap();
+    db.insert_company("greenhouse", "Acme", "acme", "https://acme.test")
+        .unwrap();
+
+    let write_names = |name: &str, names: &[&str]| {
+        let path = dir.path().join(format!("{name}.parquet"));
+        let columns = vec!["name".to_string()];
+        let rows = names
+            .iter()
+            .map(|value| HashMap::from([("name".to_string(), Some((*value).to_string()))]))
+            .collect::<Vec<_>>();
+        write_string_table_parquet(&path, &columns, &rows).unwrap();
+        std::fs::read(&path).unwrap()
+    };
+    let sources = vec![
+        (
+            "500".to_string(),
+            write_names("500", &["Acme", "Unknown Co", "Unknown Co"]),
+        ),
+        ("1000".to_string(), write_names("1000", &["Acme"])),
+    ];
+    assert_eq!(db.load_watchlists_bytes(&sources).unwrap(), 3);
+    assert_eq!(db.watchlist_count().unwrap(), 3);
+    assert_eq!(db.read_watchlists(Some("500")).unwrap().len(), 2);
+    assert_eq!(db.read_watchlists(Some("1000")).unwrap().len(), 1);
+}
+
+#[test]
+fn collect_all_includes_previously_disabled_ats_and_same_slug_companies() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(dir.path().join("openats.db"));
+    db.initialize().unwrap();
+    db.insert_company(
+        "join_com",
+        "Join One",
+        "joinone",
+        "https://join.com/companies/joinone",
+    )
+    .unwrap();
+    db.insert_company("successfactors", "Acme", "jobs", "https://jobs.acme.test")
+        .unwrap();
+    db.insert_company(
+        "successfactors",
+        "Globex",
+        "jobs",
+        "https://jobs.globex.test",
+    )
+    .unwrap();
+
+    let items = openats_core::operations::all_company_items(&db, &[]).unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(items.iter().any(|item| item.ats == AtsType::JoinCom));
+    assert_eq!(
+        items
+            .iter()
+            .filter(|item| item.ats == AtsType::Successfactors)
+            .count(),
+        2
+    );
+}
+
+#[test]
 fn derives_ats_rows_from_initialized_companies() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::new(dir.path().join("openats.db"));

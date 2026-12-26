@@ -178,14 +178,8 @@ impl AtsType {
     }
 
     pub fn is_disabled(self) -> bool {
-        matches!(
-            self,
-            AtsType::JoinCom
-                | AtsType::Eures
-                | AtsType::Bundesagentur
-                | AtsType::Arbetsformedlingen
-                | AtsType::Usajobs
-        )
+        let _ = self;
+        false
     }
 }
 

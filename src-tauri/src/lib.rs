@@ -137,7 +137,7 @@ fn parquet_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-const SEED_VERSION: &str = "2";
+const SEED_VERSION: &str = "3";
 const LOCAL_COMPANIES_PARQUET: &[u8] = include_bytes!("../../data/companies.parquet");
 const LOCAL_WATCHLIST_500_PARQUET: &[u8] = include_bytes!("../../data/watchlists/500.parquet");
 const LOCAL_WATCHLIST_1000_PARQUET: &[u8] = include_bytes!("../../data/watchlists/1000.parquet");

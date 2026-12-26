@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::error::{AppError, Result};
@@ -90,6 +90,19 @@ impl Database {
             connection.execute_batch(schema::DROP_JOBS_RECENT_TABLE)?;
         }
         connection.execute_batch(schema::CREATE_JOBS_RECENT_TABLE)?;
+        let watchlists_table: Option<String> = connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'watchlists'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if watchlists_table
+            .as_deref()
+            .is_some_and(|sql| !sql.contains("UNIQUE(watchlist"))
+        {
+            connection.execute_batch("DROP TABLE watchlists")?;
+        }
         connection.execute_batch(schema::CREATE_WATCHLISTS_TABLE)?;
         for statement in schema::ALL_TRIGGER_STATEMENTS {
             let _ = connection.execute_batch(statement);
@@ -360,26 +373,56 @@ impl Database {
             let Some(name_index) = columns.iter().position(|column| column == "name") else {
                 continue;
             };
+            let column_index = |name: &str| columns.iter().position(|column| column == name);
+            let slug_index = column_index("company_slug").or_else(|| column_index("ats_id"));
+            let ats_index = column_index("ats_type").or_else(|| column_index("ats"));
+            let mut seen_names = std::collections::HashSet::new();
             for row in rows {
-                let Some(Some(name)) = row.get(name_index) else {
+                let Some(Some(name)) = row.get(name_index).cloned() else {
                     continue;
                 };
-                let matches: Vec<(String, String, String)> = {
-                    let mut statement = transaction.prepare(schema::SELECT_COMPANIES_BY_NAME)?;
-                    let rows = statement
-                        .query_map(params![name], |row| {
-                            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                        })?
-                        .filter_map(std::result::Result::ok)
-                        .collect();
-                    rows
-                };
-                for (ats, company_name, slug) in matches {
-                    transaction.execute(
+                if name.is_empty() || !seen_names.insert(name.clone()) {
+                    continue;
+                }
+                let explicit_slug = slug_index
+                    .and_then(|index| row.get(index).cloned().flatten())
+                    .filter(|value| !value.is_empty());
+                let explicit_ats = ats_index
+                    .and_then(|index| row.get(index).cloned().flatten())
+                    .filter(|value| !value.is_empty());
+                let entries: Vec<(String, String, String)> =
+                    if explicit_slug.is_some() || explicit_ats.is_some() {
+                        let slug = explicit_slug
+                            .unwrap_or_default()
+                            .split('/')
+                            .next()
+                            .unwrap_or_default()
+                            .to_string();
+                        vec![(explicit_ats.unwrap_or_default(), name, slug)]
+                    } else {
+                        let matches: Vec<(String, String, String)> = {
+                            let mut statement =
+                                transaction.prepare(schema::SELECT_COMPANIES_BY_NAME)?;
+                            let rows = statement
+                                .query_map(params![name], |row| {
+                                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                                })?
+                                .filter_map(std::result::Result::ok)
+                                .collect();
+                            rows
+                        };
+                        if matches.is_empty() {
+                            vec![(String::new(), name, String::new())]
+                        } else {
+                            matches.into_iter().take(1).collect()
+                        }
+                    };
+                for (ats, company_name, slug) in entries {
+                    let inserted = transaction.execute(
                         schema::INSERT_WATCHLIST,
                         params![ats, company_name, slug, source],
                     )?;
-                    total += 1;
+                    total += inserted;
                 }
             }
         }

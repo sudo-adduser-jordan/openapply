@@ -37,10 +37,10 @@ pub struct DiscoverVerifySummary {
 
 pub fn all_company_items(db: &Database, skip_ats: &[String]) -> Result<Vec<JobToCollect>> {
     let grouped = db.read_companies_by_ats()?;
-    let skip: HashSet<&str> = skip_ats.iter().map(String::as_str).collect();
+    let explicit_skip: HashSet<&str> = skip_ats.iter().map(String::as_str).collect();
     let mut items = Vec::new();
     for (ats, companies) in grouped {
-        if ats.is_disabled() || skip.contains(ats.as_str()) || ats == AtsType::Custom {
+        if explicit_skip.contains(ats.as_str()) || ats == AtsType::Custom {
             continue;
         }
         for company in companies {

@@ -13,7 +13,6 @@ function count(value: number | undefined): string {
 export function CollectionProgress({ progress, active = true, className = '' }: CollectionProgressProps) {
     const total = progress?.total ?? 0
     const processed = progress?.processed ?? 0
-    const collected = progress?.jobs_collected ?? 0
     const persisted = progress?.jobs_persisted ?? 0
     const failures = progress?.failures ?? 0
     const hasTotal = total > 0
@@ -59,16 +58,12 @@ export function CollectionProgress({ progress, active = true, className = '' }: 
                     style={determining ? undefined : { width: `${percent}%` }}
                 />
             </div>
-            <dl className='mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-4'>
+            <dl className='mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs sm:grid-cols-3'>
                 <div>
                     <dt className='text-[var(--ink-mute)]'>Companies</dt>
                     <dd className='font-medium tabular-nums text-[var(--ink)]'>
                         {count(processed)} / {count(total)}
                     </dd>
-                </div>
-                <div>
-                    <dt className='text-[var(--ink-mute)]'>Jobs fetched</dt>
-                    <dd className='font-medium tabular-nums text-[var(--ink)]'>{count(collected)}</dd>
                 </div>
                 <div>
                     <dt className='text-[var(--ink-mute)]'>Jobs saved</dt>

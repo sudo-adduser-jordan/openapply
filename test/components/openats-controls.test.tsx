@@ -138,7 +138,6 @@ describe('OpenatsControls', () => {
 
         expect(await screen.findByRole('progressbar', { name: 'Collection progress' })).toBeInTheDocument()
         expect(screen.getByText('1 / 10 companies · 10%')).toBeInTheDocument()
-        expect(screen.getByText('Jobs fetched').closest('div')).toHaveTextContent('Jobs fetched4')
         expect(screen.getByText('Jobs saved').closest('div')).toHaveTextContent('Jobs saved2')
 
         await act(async () => {

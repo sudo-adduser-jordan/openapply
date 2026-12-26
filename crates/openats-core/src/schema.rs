@@ -776,7 +776,7 @@ CREATE TABLE IF NOT EXISTS watchlists (
     company_slug TEXT NOT NULL,
     watchlist TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(ats, company_slug)
+    UNIQUE(watchlist, ats, company_slug, company_name)
 )
 "####;
 pub const DATABASE_PATH: &str = r####"data/database.db"####;

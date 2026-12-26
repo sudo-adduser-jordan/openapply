@@ -365,7 +365,12 @@ pub fn deduplicate_items(items: Vec<JobToCollect>) -> Vec<JobToCollect> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for item in items {
-        if seen.insert((item.ats, item.slug.clone())) {
+        if seen.insert((
+            item.ats,
+            item.slug.clone(),
+            item.name.clone(),
+            item.url.clone(),
+        )) {
             out.push(item);
         }
     }
@@ -375,6 +380,34 @@ pub fn deduplicate_items(items: Vec<JobToCollect>) -> Vec<JobToCollect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deduplicate_keeps_companies_sharing_a_slug() {
+        let items = vec![
+            JobToCollect {
+                ats: AtsType::Successfactors,
+                slug: "jobs".to_string(),
+                name: "Acme".to_string(),
+                url: Some("https://jobs.acme.test".to_string()),
+            },
+            JobToCollect {
+                ats: AtsType::Successfactors,
+                slug: "jobs".to_string(),
+                name: "Globex".to_string(),
+                url: Some("https://jobs.globex.test".to_string()),
+            },
+            JobToCollect {
+                ats: AtsType::Successfactors,
+                slug: "jobs".to_string(),
+                name: "Acme".to_string(),
+                url: Some("https://jobs.acme.test".to_string()),
+            },
+        ];
+        let deduplicated = deduplicate_items(items);
+        assert_eq!(deduplicated.len(), 2);
+        assert!(deduplicated.iter().any(|item| item.name == "Globex"));
+        assert!(deduplicated.iter().any(|item| item.name == "Acme"));
+    }
 
     #[tokio::test]
     async fn pause_control_blocks_until_resumed() {
