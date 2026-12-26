@@ -1,7 +1,10 @@
 import type { ReactNode } from 'react'
 import { useData, type Resource } from '@/data/DataProvider'
+import { IS_STATIC_PARQUET } from '@/lib/data-source'
+import type { JobMarker } from '@/types'
 import { PageHeader } from './PageHeader'
 import { Footer } from './Footer'
+import { StartCollectionPage } from './StartCollectionPage'
 
 export function DataState({ loading, error, onRetry }: { loading: boolean; error: string | null; onRetry: () => void }) {
     return (
@@ -44,9 +47,17 @@ function Gate<T>({ resource, children }: { resource: Resource<T>; children: (dat
     return children(resource.data)
 }
 
+function needsCollection(jobs: JobMarker[]): boolean {
+    return !IS_STATIC_PARQUET && jobs.length === 0
+}
+
 export function JobsGate({ children }: { children: (jobs: import('@/types').JobMarker[]) => ReactNode }) {
     const { jobs } = useData()
-    return <Gate resource={jobs}>{children}</Gate>
+    return (
+        <Gate resource={jobs}>
+            {(data) => (needsCollection(data) ? <StartCollectionPage /> : children(data))}
+        </Gate>
+    )
 }
 
 export function JobsAndWatchlistsGate({
@@ -60,6 +71,9 @@ export function JobsAndWatchlistsGate({
     }
     if (watchlists.data === null) {
         return <DataState loading={watchlists.loading} error={watchlists.error} onRetry={watchlists.retry} />
+    }
+    if (needsCollection(jobs.data)) {
+        return <StartCollectionPage />
     }
     return children(jobs.data, watchlists.data)
 }
