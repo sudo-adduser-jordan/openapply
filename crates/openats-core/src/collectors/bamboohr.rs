@@ -15,6 +15,7 @@ use crate::models::{AtsType, EmploymentType, Job};
 
 const WIDGET_TEMPLATE: &str = "https://{slug}.bamboohr.com/jobs/embed2.php";
 const DETAIL_TEMPLATE: &str = "https://{slug}.bamboohr.com/careers/{id}/detail";
+#[allow(dead_code)]
 const MAX_CONCURRENCY: usize = 8;
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: f64 = 1.5;

@@ -16,6 +16,7 @@ pub fn create() -> Box<dyn Collector> {
 }
 
 const PAGE_LIMIT: usize = 100;
+#[allow(dead_code)]
 const DETAIL_CONCURRENCY: usize = 8;
 
 const EMPLOYMENT_MAP: &[(&str, EmploymentType)] = &[

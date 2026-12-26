@@ -2,6 +2,7 @@ use regex::Regex;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+#[allow(dead_code)]
 const COUNTRY_NAME_TO_ISO: &[(&str, &str)] = &[
     ("afghanistan", "AF"),
     ("aland islands", "AX"),

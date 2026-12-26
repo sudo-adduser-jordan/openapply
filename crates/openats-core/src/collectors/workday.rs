@@ -243,10 +243,7 @@ fn pick_subdivision_facet(
             }
         }
         if !items.is_empty() {
-            if let Some(existing) = by_param
-                .iter_mut()
-                .find(|entry| entry.0.as_str() == param)
-            {
+            if let Some(existing) = by_param.iter_mut().find(|entry| entry.0.as_str() == param) {
                 existing.1 = items;
             } else {
                 by_param.push((param.to_string(), items));
@@ -254,10 +251,7 @@ fn pick_subdivision_facet(
         }
     }
     for &preferred in SUBDIVISION_FACETS {
-        if let Some((_, values)) = by_param
-            .iter()
-            .find(|entry| entry.0.as_str() == preferred)
-        {
+        if let Some((_, values)) = by_param.iter().find(|entry| entry.0.as_str() == preferred) {
             return Some((preferred.to_string(), values.clone()));
         }
     }

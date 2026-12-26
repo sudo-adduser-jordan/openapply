@@ -19,6 +19,7 @@ const LISTING_TEMPLATE: &str = "https://{slug}.applytojob.com/apply/jobs";
 const JOB_URL_TEMPLATE: &str = "https://{slug}.applytojob.com/apply/jobs/details/{id}";
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: f64 = 1.5;
+#[allow(dead_code)]
 const DETAIL_CONCURRENCY: usize = 8;
 
 fn row_re() -> &'static Regex {

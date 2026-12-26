@@ -54,20 +54,43 @@ pub fn get_ats_status(skipped: &[String]) -> AtsStatusSummary {
     }
 }
 
+fn load_job_validation_rows(db: &Database) -> Result<Vec<(String, String, String)>> {
+    let connection = db.connect()?;
+    let mut statement = connection.prepare(crate::schema::SELECT_JOBS_FOR_VALIDATION)?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .filter_map(std::result::Result::ok)
+        .collect();
+    Ok(rows)
+}
+
+fn load_company_validation_rows(db: &Database) -> Result<Vec<(i64, String, String, String)>> {
+    let connection = db.connect()?;
+    let mut statement = connection.prepare(crate::schema::SELECT_COMPANIES_FOR_VALIDATION)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .filter_map(std::result::Result::ok)
+        .collect();
+    Ok(rows)
+}
+
+fn delete_company_rows(db: &Database, rowids: &[i64]) -> Result<()> {
+    let connection = db.connect()?;
+    for rowid in rowids {
+        connection.execute("DELETE FROM companies WHERE rowid = ?1", [rowid])?;
+    }
+    Ok(())
+}
+
 pub async fn validate_job_urls(
     db: &Database,
     max_workers: usize,
     dry_run: bool,
     client: &crate::http::HttpClient,
 ) -> Result<ValidationSummary> {
-    let connection = db.connect()?;
-    let mut statement = connection.prepare(crate::schema::SELECT_JOBS_FOR_VALIDATION)?;
-    let rows: Vec<(String, String, String)> = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-        .filter_map(std::result::Result::ok)
-        .collect();
-    drop(statement);
-    drop(connection);
+    let rows = load_job_validation_rows(db)?;
     let total = rows.len();
     let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(max_workers.max(1)));
     let mut tasks = Vec::new();
@@ -133,16 +156,7 @@ pub async fn validate_company_urls(
     dry_run: bool,
     client: &crate::http::HttpClient,
 ) -> Result<ValidationSummary> {
-    let connection = db.connect()?;
-    let mut statement = connection.prepare(crate::schema::SELECT_COMPANIES_FOR_VALIDATION)?;
-    let rows: Vec<(i64, String, String, String)> = statement
-        .query_map([], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
-        .filter_map(std::result::Result::ok)
-        .collect();
-    drop(statement);
-    drop(connection);
+    let rows = load_company_validation_rows(db)?;
     let total = rows.len();
     let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(max_workers.max(1)));
     let mut tasks = Vec::new();
@@ -191,10 +205,7 @@ pub async fn validate_company_urls(
         }
     }
     if !failed_ids.is_empty() && !dry_run {
-        let connection = db.connect()?;
-        for rowid in &failed_ids {
-            connection.execute("DELETE FROM companies WHERE rowid = ?1", [rowid])?;
-        }
+        delete_company_rows(db, &failed_ids)?;
     }
     Ok(ValidationSummary {
         passed,

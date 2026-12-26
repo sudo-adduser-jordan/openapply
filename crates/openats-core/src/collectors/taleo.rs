@@ -13,6 +13,7 @@ use crate::error::{AppError, Result};
 use crate::http::{header_map, HttpClient, RequestOptions};
 use crate::models::{AtsType, EmploymentType, Job};
 
+#[allow(dead_code)]
 const DETAIL_CONCURRENCY: usize = 8;
 
 const EMPLOYMENT_TYPE_PATTERNS: &[(&str, EmploymentType)] = &[

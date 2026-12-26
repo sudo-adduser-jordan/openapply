@@ -10,6 +10,7 @@ use crate::models::{AtsType, EmploymentType, Job};
 
 const API_TEMPLATE: &str = "https://api.rippling.com/platform/api/ats/v1/board/{slug}/jobs";
 const DETAIL_TEMPLATE: &str = "https://api.rippling.com/platform/api/ats/v1/board/{slug}/jobs/{id}";
+#[allow(dead_code)]
 const DETAIL_CONCURRENCY: usize = 8;
 
 fn truthy(value: Option<&Value>) -> bool {

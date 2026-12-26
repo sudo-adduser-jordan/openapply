@@ -157,7 +157,6 @@ pub async fn run_pipeline(
     let mut failures = 0usize;
     let mut cancelled = false;
     let concurrency = if concurrent { CONCURRENCY } else { 1 };
-    let mut results: Vec<(JobToCollect, Result<Vec<Job>>)> = Vec::new();
     if concurrent {
         let mut stream = stream::iter(items.into_iter().map(|item| {
             let limiters = limiters.clone();

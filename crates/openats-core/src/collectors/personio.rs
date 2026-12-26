@@ -20,6 +20,7 @@ pub fn create() -> Box<dyn Collector> {
 }
 
 const ENDPOINTS: &[&str] = &["/search.json", "/api/careers/jobs/list/"];
+#[allow(dead_code)]
 const DETAIL_CONCURRENCY: usize = 8;
 
 const EMPLOYMENT_PATTERNS: &[(&str, EmploymentType)] = &[

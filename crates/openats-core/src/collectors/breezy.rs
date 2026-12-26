@@ -14,6 +14,7 @@ use crate::models::{AtsType, EmploymentType, Job};
 const API_TEMPLATE: &str = "https://{slug}.breezy.hr/json";
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: f64 = 1.5;
+#[allow(dead_code)]
 const DETAIL_CONCURRENCY: usize = 4;
 
 fn truthy(value: Option<&Value>) -> bool {
