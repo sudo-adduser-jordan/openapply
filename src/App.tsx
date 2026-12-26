@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Route, Routes, useLocation } from 'react-router'
 import { installExternalLinkHandler } from '@/lib/external-links'
+import { installReloadShortcut } from '@/lib/keyboard-shortcuts'
 import LandingPage from '@/pages/page'
 import JobsDirectoryPage from '@/pages/jobs/page'
 import CompanyJobsPage from '@/pages/jobs/[company]/page'
@@ -34,6 +35,8 @@ export default function App() {
     }, [pathname])
 
     useEffect(() => installExternalLinkHandler(), [])
+
+    useEffect(() => installReloadShortcut(), [])
 
     return (
         <Routes>
