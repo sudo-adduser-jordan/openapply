@@ -785,22 +785,33 @@ async fn openats_progress(
     Ok(Some(clone_progress(&active.progress)))
 }
 
-#[tauri::command]
-async fn openats_pause(app: AppHandle, state: State<'_, OpenatsState>) -> Result<bool, String> {
+async fn set_collections_paused(
+    app: AppHandle,
+    state: &OpenatsState,
+    job_id: Option<u64>,
+    paused: bool,
+) -> Result<bool, String> {
     let (progress_updates, snapshot) = {
         let mut state = state.collections.lock().await;
-        if state.active.is_empty() {
-            return Ok(false);
-        }
         let mut progress_updates = Vec::new();
         for active in &state.active {
-            active.pause.pause();
+            if job_id.is_some_and(|id| active.id != id) {
+                continue;
+            }
+            if paused {
+                active.pause.pause();
+            } else {
+                active.pause.resume();
+            }
             let mut latest = active
                 .progress
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
-            latest.paused = true;
+            latest.paused = paused;
             progress_updates.push(latest.clone());
+        }
+        if progress_updates.is_empty() {
+            return Ok(false);
         }
         state.revision += 1;
         (progress_updates, collections_snapshot(&state))
@@ -813,30 +824,21 @@ async fn openats_pause(app: AppHandle, state: State<'_, OpenatsState>) -> Result
 }
 
 #[tauri::command]
-async fn openats_resume(app: AppHandle, state: State<'_, OpenatsState>) -> Result<bool, String> {
-    let (progress_updates, snapshot) = {
-        let mut state = state.collections.lock().await;
-        if state.active.is_empty() {
-            return Ok(false);
-        }
-        let mut progress_updates = Vec::new();
-        for active in &state.active {
-            active.pause.resume();
-            let mut latest = active
-                .progress
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            latest.paused = false;
-            progress_updates.push(latest.clone());
-        }
-        state.revision += 1;
-        (progress_updates, collections_snapshot(&state))
-    };
-    for progress in progress_updates {
-        emit_progress(&app, progress);
-    }
-    emit_collections_snapshot(&app, &snapshot);
-    Ok(true)
+async fn openats_pause(
+    app: AppHandle,
+    state: State<'_, OpenatsState>,
+    job_id: Option<u64>,
+) -> Result<bool, String> {
+    set_collections_paused(app, state.inner(), job_id, true).await
+}
+
+#[tauri::command]
+async fn openats_resume(
+    app: AppHandle,
+    state: State<'_, OpenatsState>,
+    job_id: Option<u64>,
+) -> Result<bool, String> {
+    set_collections_paused(app, state.inner(), job_id, false).await
 }
 
 #[tauri::command]

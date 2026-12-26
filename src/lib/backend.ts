@@ -82,12 +82,12 @@ export async function getOpenatsProgress(): Promise<OpenatsProgress | null> {
     return invoke<OpenatsProgress | null>('openats_progress')
 }
 
-export async function pauseOpenatsCollection(): Promise<boolean> {
-    return invoke<boolean>('openats_pause')
+export async function pauseOpenatsCollection(jobId?: number): Promise<boolean> {
+    return invoke<boolean>('openats_pause', { jobId: jobId ?? null })
 }
 
-export async function resumeOpenatsCollection(): Promise<boolean> {
-    return invoke<boolean>('openats_resume')
+export async function resumeOpenatsCollection(jobId?: number): Promise<boolean> {
+    return invoke<boolean>('openats_resume', { jobId: jobId ?? null })
 }
 
 export async function startOpenatsCollection(

@@ -1,6 +1,16 @@
 import { useState } from 'react'
+import { useOpenatsCollections } from '@/hooks/useOpenatsCollections'
 import { useOpenatsProgress } from '@/hooks/useOpenatsProgress'
 import { pauseOpenatsCollection, resumeOpenatsCollection } from '@/lib/backend'
+import type { OpenatsProgress } from '@/types'
+
+interface StatusItem {
+    key: string
+    id?: number
+    label: string
+    paused: boolean
+    progress: OpenatsProgress
+}
 
 function errorMessage(error: unknown): string {
     if (typeof error === 'string') return error
@@ -9,33 +19,62 @@ function errorMessage(error: unknown): string {
 }
 
 export function CollectionStatusBar() {
+    const { collections } = useOpenatsCollections()
     const progress = useOpenatsProgress()
-    const [controlBusy, setControlBusy] = useState(false)
-    const [error, setError] = useState<string | null>(null)
-    if (!progress || progress.done) return null
+    const [controlBusy, setControlBusy] = useState<Record<string, boolean>>({})
+    const [errors, setErrors] = useState<Record<string, string>>({})
 
-    const total = progress.total
-    const processed = progress.processed
-    const hasTotal = total > 0
-    const percent = hasTotal ? Math.min(100, Math.max(0, Math.round((processed / total) * 100))) : 0
-    const paused = Boolean(progress.paused)
-    const determining = !paused && (!hasTotal || processed === 0)
-    const barClass = paused
-        ? 'h-full rounded-full bg-[var(--brand)] opacity-60'
-        : determining
-          ? 'h-full rounded-full bg-[var(--brand)] collection-progress-indeterminate'
-          : 'h-full rounded-full bg-[var(--brand)] collection-progress-fill'
+    const activeItems: StatusItem[] = (collections?.active ?? []).map((job) => ({
+        key: String(job.id),
+        id: job.id,
+        label: job.label,
+        paused: Boolean(job.paused || job.progress.paused),
+        progress: job.progress,
+    }))
+    const items: StatusItem[] =
+        activeItems.length > 0
+            ? activeItems
+            : progress && !progress.done
+              ? [
+                    {
+                        key: 'current',
+                        id: progress.job_id ?? undefined,
+                        label: progress.slug
+                            ? `Company: ${progress.slug}`
+                            : progress.ats
+                              ? `ATS: ${progress.ats}`
+                              : 'Running collection',
+                        paused: Boolean(progress.paused),
+                        progress,
+                    },
+                ]
+              : []
 
-    async function togglePause() {
-        setControlBusy(true)
-        setError(null)
+    if (items.length === 0) return null
+
+    async function togglePause(item: StatusItem) {
+        const key = item.key
+        setControlBusy((previous) => ({ ...previous, [key]: true }))
+        setErrors((previous) => {
+            const next = { ...previous }
+            delete next[key]
+            return next
+        })
         try {
-            const changed = paused ? await resumeOpenatsCollection() : await pauseOpenatsCollection()
-            if (!changed) setError('No collection is running.')
-        } catch (err) {
-            setError(errorMessage(err))
+            const changed = item.paused
+                ? await resumeOpenatsCollection(item.id)
+                : await pauseOpenatsCollection(item.id)
+            if (!changed) {
+                setErrors((previous) => ({ ...previous, [key]: 'No collection is running.' }))
+            }
+        } catch (error) {
+            setErrors((previous) => ({ ...previous, [key]: errorMessage(error) }))
         } finally {
-            setControlBusy(false)
+            setControlBusy((previous) => {
+                const next = { ...previous }
+                delete next[key]
+                return next
+            })
         }
     }
 
@@ -44,44 +83,81 @@ export function CollectionStatusBar() {
             className='-mx-6 -mb-3.5 mt-3 border-t-2 border-dotted border-[color:var(--line-strong)] px-6 py-2'
             aria-label='Collection status'
         >
-            <div className='flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-[var(--ink-mute)]'>
-                <span className='inline-flex items-center gap-2 font-medium text-[var(--ink-soft)]'>
-                    {paused ? 'Collection paused' : 'Collecting jobs…'}
-                    <button
-                        type='button'
-                        disabled={controlBusy}
-                        onClick={togglePause}
-                        aria-label={paused ? 'Resume collection' : 'Pause collection'}
-                        className='rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50'
-                    >
-                        {paused ? 'Resume' : 'Pause'}
-                    </button>
-                </span>
-                <span className='tabular-nums'>
-                    {(processed ?? 0).toLocaleString()} / {(total ?? 0).toLocaleString()} companies ·{' '}
-                    {(progress.jobs_collected ?? 0).toLocaleString()} fetched ·{' '}
-                    {(progress.jobs_persisted ?? 0).toLocaleString()} saved ·{' '}
-                    {(progress.failures ?? 0).toLocaleString()} failures
-                </span>
-            </div>
-            {error && (
-                <p role='alert' className='mt-1 text-[10px] text-[var(--ink-mute)]'>
-                    {error}
-                </p>
-            )}
-            <div
-                role='progressbar'
-                aria-label='Collection status'
-                aria-valuemin={0}
-                aria-valuemax={hasTotal ? total : undefined}
-                aria-valuenow={hasTotal ? processed : undefined}
-                aria-valuetext={hasTotal ? `${percent}%${paused ? ' paused' : ''}` : paused ? 'Paused' : 'Collecting'}
-                className='mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[var(--paper-3)]'
-            >
-                <div
-                    className={barClass}
-                    style={determining ? undefined : { width: `${percent}%` }}
-                />
+            <div className='space-y-1.5'>
+                {items.map((item) => {
+                    const current = item.progress
+                    const total = current.total ?? 0
+                    const processed = current.processed ?? 0
+                    const hasTotal = total > 0
+                    const percent = hasTotal
+                        ? Math.min(100, Math.max(0, Math.round((processed / total) * 100)))
+                        : 0
+                    const paused = item.paused
+                    const determining = !paused && (!hasTotal || processed === 0)
+                    const barClass = paused
+                        ? 'h-full rounded-full bg-[var(--brand)] opacity-60'
+                        : determining
+                          ? 'h-full rounded-full bg-[var(--brand)] collection-progress-indeterminate'
+                          : 'h-full rounded-full bg-[var(--brand)] collection-progress-fill'
+                    const busy = Boolean(controlBusy[item.key])
+                    const error = errors[item.key]
+
+                    return (
+                        <div key={item.key} role='group' aria-label={`Collection ${item.label}`}>
+                            <div className='grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 gap-y-1 text-[11px] text-[var(--ink-mute)] md:grid-cols-[6rem_6rem_3.25rem_minmax(0,1fr)]'>
+                                <span
+                                    className='min-w-0 truncate font-medium text-[var(--ink)]'
+                                    title={item.label}
+                                >
+                                    {item.label}
+                                </span>
+                                <span className='font-medium text-[var(--ink-soft)]'>
+                                    {paused ? 'Collection paused' : 'Collecting jobs…'}
+                                </span>
+                                <button
+                                    type='button'
+                                    disabled={busy}
+                                    onClick={() => togglePause(item)}
+                                    aria-label={`${paused ? 'Resume' : 'Pause'} ${item.label}`}
+                                    className='w-full rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50'
+                                >
+                                    {paused ? 'Resume' : 'Pause'}
+                                </button>
+                                <span className='text-right tabular-nums'>
+                                    {processed.toLocaleString()} / {total.toLocaleString()} companies ·{' '}
+                                    {(current.jobs_collected ?? 0).toLocaleString()} fetched ·{' '}
+                                    {(current.jobs_persisted ?? 0).toLocaleString()} saved ·{' '}
+                                    {(current.failures ?? 0).toLocaleString()} failures
+                                </span>
+                            </div>
+                            {error && (
+                                <p role='alert' className='mt-1 text-[10px] text-[var(--ink-mute)]'>
+                                    {error}
+                                </p>
+                            )}
+                            <div
+                                role='progressbar'
+                                aria-label={`Collection progress: ${item.label}`}
+                                aria-valuemin={0}
+                                aria-valuemax={hasTotal ? total : undefined}
+                                aria-valuenow={hasTotal ? processed : undefined}
+                                aria-valuetext={
+                                    hasTotal
+                                        ? `${percent}%${paused ? ' paused' : ''}`
+                                        : paused
+                                          ? 'Paused'
+                                          : 'Collecting'
+                                }
+                                className='mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--paper-3)]'
+                            >
+                                <div
+                                    className={barClass}
+                                    style={determining ? undefined : { width: `${percent}%` }}
+                                />
+                            </div>
+                        </div>
+                    )
+                })}
             </div>
         </div>
     )
