@@ -533,11 +533,13 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
                         placeholder={hasJobs ? 'Search jobs (@company:Deepmind @location:SF engineer)' : 'No roles yet'}
                         disabled={!hasJobs}
                         className='flex-1'
+                        ariaLabel='Search jobs'
                     />
                     <button
                         type='button'
                         onClick={() => setFilterOpen(true)}
                         disabled={!hasJobs}
+                        aria-label='Filter jobs'
                         className='inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md border-2 border-dotted border-[var(--line-strong)] bg-[var(--paper-3)] px-4 text-sm font-medium text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50'
                     >
                         <FilterIcon className='size-4' aria-hidden />

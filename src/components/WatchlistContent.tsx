@@ -7,7 +7,7 @@ import { Link } from 'react-router'
 import { useSavedCompanies } from '@/hooks/use-saved-companies'
 import type { JobMarker, WatchlistItem } from '@/types'
 import type { WatchlistCategory } from '@/types'
-import { Building, XIcon, PlusIcon, SearchIcon } from './icons'
+import { Building, Checkmark, XIcon, PlusIcon, SearchIcon } from './icons'
 import { ListTab } from './ListTab'
 import { CategoryTab } from './CategoryTab'
 import { WatchlistCompanyCard } from './WatchlistCompanyCard'
@@ -191,20 +191,33 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
                                 setCreating(false)
                                 setNewListName('')
                             }}
+                            ariaLabel='New list name'
                             className='w-24 bg-transparent text-[12px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-mute)]'
                         />
                         <button
+                            type='button'
+                            disabled={!newListName.trim()}
+                            onClick={handleCreateList}
+                            aria-label='Create list'
+                            className='grid size-6 place-items-center rounded text-[var(--ink-mute)] transition-colors hover:text-[var(--ink)] disabled:opacity-40'
+                        >
+                            <Checkmark width={12} height={12} />
+                        </button>
+                        <button
+                            type='button'
                             onClick={() => {
                                 setCreating(false)
                                 setNewListName('')
                             }}
-                            className='text-[var(--ink-mute)] hover:text-[var(--ink)] transition-colors'
+                            aria-label='Cancel new list'
+                            className='grid size-6 place-items-center rounded text-[var(--ink-mute)] transition-colors hover:text-[var(--ink)]'
                         >
                             <XIcon width={12} height={12} />
                         </button>
                     </div>
                 ) : (
                     <button
+                        type='button'
                         onClick={() => {
                             setCreating(true)
                             setNewListName('')
@@ -225,6 +238,8 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
                     height={14}
                 />
                 <input
+                    type='search'
+                    aria-label='Search companies across all watchlists'
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder='Search companies across all watchlists…'

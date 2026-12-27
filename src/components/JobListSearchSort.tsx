@@ -12,6 +12,7 @@ interface JobListSearchSortProps {
     onSortChange: (v: string) => void
     sortOptions: SortOption[]
     placeholder: string
+    searchLabel: string
     resultCount: number
     searchResultLabel: string
 }
@@ -23,6 +24,7 @@ export function JobListSearchSort({
     onSortChange,
     sortOptions,
     placeholder,
+    searchLabel,
     resultCount,
     searchResultLabel,
 }: JobListSearchSortProps) {
@@ -32,11 +34,12 @@ export function JobListSearchSort({
                 className={clsx(
                     'bg-[var(--paper-3)] rounded-xl border border-[var(--line)] overflow-hidden',
                     'transition-all duration-200',
-                    'focus-within:border-[var(--line-strong)] focus-within:bg-[var(--paper-2)]',
+                    'focus-within:border-[var(--brand)] focus-within:bg-[var(--paper-2)]',
                 )}
             >
                 <input
                     type='text'
+                    aria-label={searchLabel}
                     placeholder={placeholder}
                     value={searchText}
                     onChange={(e) => onSearchChange(e.target.value)}
@@ -54,9 +57,11 @@ export function JobListSearchSort({
                     {sortOptions.map((option) => (
                         <button
                             key={option.value}
+                            type='button'
                             onClick={() => onSortChange(option.value)}
+                            aria-pressed={sortBy === option.value}
                             className={clsx(
-                                'px-[10px] py-1 rounded-md text-[11px] font-medium',
+                                'inline-flex min-h-6 items-center px-[10px] py-1 rounded-md text-[11px] font-medium',
                                 'transition-[border-color,background-color] duration-200 ease-in-out cursor-pointer',
                                 sortBy === option.value
                                     ? 'bg-[var(--violet-tint)] border border-[var(--violet)] text-[var(--violet)]'

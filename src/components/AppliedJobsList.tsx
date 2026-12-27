@@ -101,6 +101,7 @@ export function AppliedJobsList({ jobs }: AppliedJobsListProps) {
                         { value: 'location', label: 'Location' },
                     ]}
                     placeholder='Search applied jobs...'
+                    searchLabel='Search applied jobs'
                     resultCount={processedJobs.length}
                     searchResultLabel='applied jobs'
                 />
@@ -152,13 +153,13 @@ export function AppliedJobsList({ jobs }: AppliedJobsListProps) {
                                                                 setEditingJobId(job.ats_id)
                                                                 setEditDateValue(formatAppliedInputDate(appliedAt))
                                                             }}
-                                                            className='inline-flex items-center gap-1 px-[10px] py-0.5 bg-[var(--paper-3)] text-[var(--ink)] rounded-md text-[11px] md:text-[12px] font-medium border border-[var(--line)] transition-[border-color,background-color] duration-200 ease-in-out hover:bg-[var(--paper-2)] hover:border-[var(--line-strong)]'
+                                                            className='inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--paper-3)] px-[10px] py-0.5 text-[11px] font-medium text-[var(--ink)] transition-[border-color,background-color] duration-200 ease-in-out hover:border-[var(--line-strong)] hover:bg-[var(--paper-2)] md:text-[12px]'
                                                         >
                                                             Edit date
                                                         </button>
                                                         <button
                                                             onClick={() => unmarkApplied(job.ats_id)}
-                                                            className='inline-flex items-center gap-1 px-[10px] py-0.5 bg-[var(--paper-3)] text-[var(--ink)] rounded-md text-[11px] md:text-[12px] font-medium border border-[var(--line)] transition-[border-color,background-color] duration-200 ease-in-out hover:bg-red-500/20 hover:border-red-500/30 hover:text-red-400'
+                                                            className='inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--paper-3)] px-[10px] py-0.5 text-[11px] font-medium text-[var(--ink)] transition-[border-color,background-color] duration-200 ease-in-out hover:border-red-500/30 hover:bg-red-500/20 hover:text-red-400 md:text-[12px]'
                                                         >
                                                             Remove
                                                         </button>
@@ -167,16 +168,17 @@ export function AppliedJobsList({ jobs }: AppliedJobsListProps) {
                                                     <div className='flex items-center gap-2'>
                                                         <input
                                                             type='date'
+                                                            aria-label='Applied date'
                                                             value={editDateValue}
                                                             onChange={(e) => setEditDateValue(e.target.value)}
-                                                            className='px-2 py-0.5 rounded-md bg-[var(--paper-3)] text-[var(--ink)] text-[11px] md:text-[12px] border border-[var(--line)]'
+                                                            className='min-h-6 rounded-md border border-[var(--line)] bg-[var(--paper-3)] px-2 py-0.5 text-[11px] text-[var(--ink)] md:text-[12px]'
                                                         />
                                                         <button
                                                             onClick={() => {
                                                                 updateAppliedDate(job.ats_id, toIsoFromDateInput(editDateValue))
                                                                 setEditingJobId(null)
                                                             }}
-                                                            className='inline-flex items-center gap-1 px-[10px] py-0.5 bg-[var(--paper-3)] text-[var(--ink)] rounded-md text-[11px] md:text-[12px] font-medium border border-[var(--line)] transition-[border-color,background-color] duration-200 ease-in-out hover:bg-[var(--paper-2)] hover:border-[var(--line-strong)]'
+                                                            className='inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--paper-3)] px-[10px] py-0.5 text-[11px] font-medium text-[var(--ink)] transition-[border-color,background-color] duration-200 ease-in-out hover:border-[var(--line-strong)] hover:bg-[var(--paper-2)] md:text-[12px]'
                                                         >
                                                             Save
                                                         </button>
@@ -185,7 +187,7 @@ export function AppliedJobsList({ jobs }: AppliedJobsListProps) {
                                                                 setEditingJobId(null)
                                                                 setEditDateValue('')
                                                             }}
-                                                            className='inline-flex items-center gap-1 px-[10px] py-0.5 bg-[var(--paper-3)] text-[var(--ink)] rounded-md text-[11px] md:text-[12px] font-medium border border-[var(--line)] transition-[border-color,background-color] duration-200 ease-in-out hover:bg-[var(--paper-2)] hover:border-[var(--line-strong)]'
+                                                            className='inline-flex min-h-6 items-center gap-1 rounded-md border border-[var(--line)] bg-[var(--paper-3)] px-[10px] py-0.5 text-[11px] font-medium text-[var(--ink)] transition-[border-color,background-color] duration-200 ease-in-out hover:border-[var(--line-strong)] hover:bg-[var(--paper-2)] md:text-[12px]'
                                                         >
                                                             Cancel
                                                         </button>

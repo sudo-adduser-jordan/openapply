@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useId, useRef } from 'react'
 import { useQueryState } from '@/lib/query-state'
 import clsx from 'clsx'
 import { fuzzyMatch } from '@/utils/fuzzy-match'
@@ -51,10 +51,24 @@ interface CompaniesListProps {
     companies: CompanyWithMetadata[]
 }
 
-function PillInput({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+function PillInput({
+    id,
+    value,
+    onChange,
+    placeholder,
+    ariaLabel,
+}: {
+    id: string
+    value: string
+    onChange: (v: string) => void
+    placeholder: string
+    ariaLabel: string
+}) {
     return (
         <div className='relative'>
             <input
+                id={id}
+                aria-label={ariaLabel}
                 type='text'
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
@@ -63,8 +77,10 @@ function PillInput({ value, onChange, placeholder }: { value: string; onChange: 
             />
             {value && (
                 <button
+                    type='button'
                     onClick={() => onChange('')}
-                    className='absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px] text-[var(--ink-mute)] hover:text-[var(--ink)]'
+                    aria-label={`Clear ${ariaLabel}`}
+                    className='absolute right-1.5 top-1/2 grid size-6 -translate-y-1/2 place-items-center text-[11px] text-[var(--ink-mute)] hover:text-[var(--ink)]'
                 >
                     ×
                 </button>
@@ -75,37 +91,79 @@ function PillInput({ value, onChange, placeholder }: { value: string; onChange: 
 
 const pill = (active: boolean) =>
     clsx(
-        'inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors',
+        'inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors',
         active ? 'bg-[var(--violet-tint)] text-[var(--violet-deep)]' : 'bg-[var(--paper-3)] text-[var(--ink-soft)] hover:text-[var(--ink)]',
     )
 
 function FilterModal({ open, onClose, children }: { open: boolean; onClose: () => void; children: React.ReactNode }) {
+    const dialogRef = useRef<HTMLDialogElement>(null)
+    const titleId = useId()
+
+    useEffect(() => {
+        const dialog = dialogRef.current
+        if (!dialog) return
+        if (open) {
+            if (!dialog.open) dialog.showModal()
+        } else if (dialog.open) {
+            dialog.close()
+        }
+    }, [open])
+
     useEffect(() => {
         if (!open) return
-        const handler = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose()
+        const dialog = dialogRef.current
+        if (!dialog) return
+        dialog.setAttribute('closedby', 'any')
+        if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) return
+        const isOutside = (event: PointerEvent) => {
+            const rect = dialog.getBoundingClientRect()
+            return (
+                event.clientX < rect.left ||
+                event.clientX > rect.right ||
+                event.clientY < rect.top ||
+                event.clientY > rect.bottom
+            )
         }
-        document.addEventListener('keydown', handler)
-        return () => document.removeEventListener('keydown', handler)
-    }, [open, onClose])
-
-    if (!open) return null
+        let pressedOutside = false
+        const handlePointerDown = (event: PointerEvent) => {
+            pressedOutside = isOutside(event)
+        }
+        const handlePointerUp = (event: PointerEvent) => {
+            if (pressedOutside && isOutside(event)) dialog.close()
+        }
+        dialog.addEventListener('pointerdown', handlePointerDown)
+        dialog.addEventListener('pointerup', handlePointerUp)
+        return () => {
+            dialog.removeEventListener('pointerdown', handlePointerDown)
+            dialog.removeEventListener('pointerup', handlePointerUp)
+        }
+    }, [open])
 
     return (
-        <div className='fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 pt-12' onClick={onClose}>
-            <div className='w-full max-w-sm rounded-xl bg-[var(--bg)] p-6 shadow-xl' onClick={(e) => e.stopPropagation()}>
-                <div className='mb-4 flex items-center justify-between'>
-                    <h2 className='text-base font-semibold text-[var(--ink)]'>Filters</h2>
-                    <button
-                        onClick={onClose}
-                        className='grid size-7 place-items-center rounded-full text-[var(--ink-mute)] transition-colors hover:bg-[var(--paper-3)] hover:text-[var(--ink)]'
-                    >
-                        <XIcon width={16} height={16} />
-                    </button>
-                </div>
-                <div className='space-y-5'>{children}</div>
+        <dialog
+            ref={dialogRef}
+            closedby='any'
+            aria-labelledby={titleId}
+            onClose={() => {
+                if (open) onClose()
+            }}
+            className='app-dialog max-h-[calc(100vh-6rem)] w-[calc(100%-2.5rem)] max-w-sm overflow-y-auto rounded-xl border-0 bg-[var(--bg)] p-6 text-[var(--ink)] shadow-xl'
+        >
+            <div className='mb-4 flex items-center justify-between'>
+                <h1 id={titleId} className='m-0 text-base font-semibold text-[var(--ink)]'>
+                    Filters
+                </h1>
+                <button
+                    type='button'
+                    onClick={onClose}
+                    aria-label='Close'
+                    className='grid size-7 place-items-center rounded-full text-[var(--ink-mute)] transition-colors hover:bg-[var(--paper-3)] hover:text-[var(--ink)]'
+                >
+                    <XIcon width={16} height={16} />
+                </button>
             </div>
-        </div>
+            <div className='space-y-5'>{children}</div>
+        </dialog>
     )
 }
 
@@ -249,8 +307,16 @@ export function CompaniesList({ companies }: CompaniesListProps) {
     return (
         <div className='space-y-4'>
             <div className='flex items-stretch gap-2'>
-                <SearchField value={localSearchText} onChange={setLocalSearchText} placeholder='Search companies…' className='flex-1' />
+                <SearchField
+                    value={localSearchText}
+                    onChange={setLocalSearchText}
+                    placeholder='Search companies…'
+                    className='flex-1'
+                    ariaLabel='Search companies'
+                />
                 <button
+                    type='button'
+                    aria-label='Filter companies'
                     onClick={() => setShowFilterModal(true)}
                     className='inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md border-2 border-dotted border-[var(--line-strong)] bg-[var(--paper-3)] px-4 text-sm font-medium text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]'
                 >
@@ -303,7 +369,12 @@ export function CompaniesList({ companies }: CompaniesListProps) {
 
             {/* Filter modal */}
             <FilterModal open={showFilterModal} onClose={() => setShowFilterModal(false)}>
-                <SearchField value={localSearchText} onChange={setLocalSearchText} placeholder='Search companies…' />
+                <SearchField
+                    value={localSearchText}
+                    onChange={setLocalSearchText}
+                    placeholder='Search companies…'
+                    ariaLabel='Search companies'
+                />
 
                 <div className='space-y-3'>
                     <div className='text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-mute)]'>Availability</div>
@@ -330,21 +401,45 @@ export function CompaniesList({ companies }: CompaniesListProps) {
                     <div className='text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-mute)]'>Details</div>
                     <div className='space-y-2'>
                         <div>
-                            <label className='mb-1 block text-[12px] text-[var(--ink-soft)]'>Location</label>
+                            <label htmlFor='companies-filter-location' className='mb-1 block text-[12px] text-[var(--ink-soft)]'>
+                                Location
+                            </label>
                             <div className='max-w-xs'>
-                                <PillInput value={localLoc} onChange={setLocalLoc} placeholder='Location…' />
+                                <PillInput
+                                    id='companies-filter-location'
+                                    value={localLoc}
+                                    onChange={setLocalLoc}
+                                    placeholder='Location…'
+                                    ariaLabel='Location'
+                                />
                             </div>
                         </div>
                         <div>
-                            <label className='mb-1 block text-[12px] text-[var(--ink-soft)]'>Department</label>
+                            <label htmlFor='companies-filter-department' className='mb-1 block text-[12px] text-[var(--ink-soft)]'>
+                                Department
+                            </label>
                             <div className='max-w-xs'>
-                                <PillInput value={localDept} onChange={setLocalDept} placeholder='Dept…' />
+                                <PillInput
+                                    id='companies-filter-department'
+                                    value={localDept}
+                                    onChange={setLocalDept}
+                                    placeholder='Dept…'
+                                    ariaLabel='Department'
+                                />
                             </div>
                         </div>
                         <div>
-                            <label className='mb-1 block text-[12px] text-[var(--ink-soft)]'>Team</label>
+                            <label htmlFor='companies-filter-team' className='mb-1 block text-[12px] text-[var(--ink-soft)]'>
+                                Team
+                            </label>
                             <div className='max-w-xs'>
-                                <PillInput value={localTeam} onChange={setLocalTeam} placeholder='Team…' />
+                                <PillInput
+                                    id='companies-filter-team'
+                                    value={localTeam}
+                                    onChange={setLocalTeam}
+                                    placeholder='Team…'
+                                    ariaLabel='Team'
+                                />
                             </div>
                         </div>
                     </div>

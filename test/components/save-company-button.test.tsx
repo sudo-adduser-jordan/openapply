@@ -9,6 +9,7 @@ const mockCreateList = vi.fn()
 const mockAddToList = vi.fn()
 const mockRemoveFromList = vi.fn()
 const mockSetActiveListId = vi.fn()
+let mockWatchlists = [{ id: 'default', name: 'Default', createdAt: '', sortOrder: 0 }]
 
 vi.mock('@/hooks/use-saved-companies', () => ({
     useSavedCompanies: () => ({
@@ -20,7 +21,7 @@ vi.mock('@/hooks/use-saved-companies', () => ({
         unsaveCompany: vi.fn(),
         clearAll: vi.fn(),
         isLoading: false,
-        watchlists: [{ id: 'default', name: 'Default', createdAt: '', sortOrder: 0 }],
+        watchlists: mockWatchlists,
         activeListId: 'default',
         setActiveListId: mockSetActiveListId,
         createList: mockCreateList,
@@ -45,6 +46,7 @@ beforeEach(() => {
     mockSetActiveListId.mockReset()
 
     mockIsInList.mockReturnValue(false)
+    mockWatchlists = [{ id: 'default', name: 'Default', createdAt: '', sortOrder: 0 }]
 })
 
 describe('SaveCompanyButton', () => {
@@ -103,5 +105,24 @@ describe('SaveCompanyButton', () => {
         render(<SaveCompanyButton name='Google' slug='google' />)
         const dropdownButtons = document.querySelectorAll('[aria-label="Select watchlist"]')
         expect(dropdownButtons.length).toBe(0)
+    })
+
+    it('opens the watchlist popover with expanded state and closes on Escape', () => {
+        mockIsSaved.mockReturnValue(false)
+        mockIsInList.mockReturnValue(false)
+        mockWatchlists = [
+            { id: 'default', name: 'Default', createdAt: '', sortOrder: 0 },
+            { id: 'two', name: 'Two', createdAt: '', sortOrder: 1 },
+        ]
+        render(<SaveCompanyButton name='Google' slug='google' />)
+        const trigger = screen.getByLabelText('Select watchlist')
+        expect(trigger).toHaveAttribute('aria-expanded', 'false')
+        fireEvent.click(trigger)
+        expect(trigger).toHaveAttribute('aria-expanded', 'true')
+        const popover = screen.getByRole('group', { name: 'Watchlists' })
+        expect(trigger).toHaveAttribute('aria-controls', popover.id)
+        fireEvent.keyDown(document, { key: 'Escape' })
+        expect(screen.queryByRole('group', { name: 'Watchlists' })).not.toBeInTheDocument()
+        expect(trigger).toHaveAttribute('aria-expanded', 'false')
     })
 })

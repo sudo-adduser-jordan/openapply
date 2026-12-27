@@ -56,6 +56,7 @@ export function ManifestFilterableGrid({
                     <SearchIcon className='h-4 w-4' />
                 </span>
                 <input
+                    aria-label={`Filter ${label}`}
                     placeholder={filterPlaceholder}
                     spellCheck={false}
                     autoCorrect='off'

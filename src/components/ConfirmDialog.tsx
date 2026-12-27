@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef } from 'react'
 
 interface ConfirmDialogProps {
     open: boolean
@@ -10,39 +10,64 @@ interface ConfirmDialogProps {
     confirmLabel?: string
 }
 
-export function ConfirmDialog({ open, onConfirm, onCancel, message = 'Are you sure?', confirmLabel = 'Clear' }: ConfirmDialogProps) {
-    const confirmRef = useRef<HTMLButtonElement>(null)
+export function ConfirmDialog({
+    open,
+    onConfirm,
+    onCancel,
+    message = 'Are you sure?',
+    confirmLabel = 'Clear',
+}: ConfirmDialogProps) {
+    const dialogRef = useRef<HTMLDialogElement>(null)
+    const titleId = useId()
 
     useEffect(() => {
-        if (!open) return
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onCancel()
+        const dialog = dialogRef.current
+        if (!dialog) return
+        if (open) {
+            if (!dialog.open) dialog.showModal()
+        } else if (dialog.open) {
+            dialog.close()
         }
-        document.addEventListener('keydown', handleKeyDown)
-        confirmRef.current?.focus()
-        return () => document.removeEventListener('keydown', handleKeyDown)
-    }, [open, onCancel])
+    }, [open])
 
-    if (!open) return null
+    const handleClose = () => {
+        const dialog = dialogRef.current
+        if (!dialog) return
+        const returnValue = dialog.returnValue
+        dialog.returnValue = ''
+        if (!open) return
+        if (returnValue === 'confirm') onConfirm()
+        else onCancel()
+    }
 
     return (
-        <div className='absolute right-0 top-full z-50 mt-1.5 min-w-[160px] rounded-lg border border-[var(--line)] bg-[var(--paper-3)] p-2 shadow-xl'>
-            <p className='px-1 pb-1.5 text-[12px] text-[var(--ink)] leading-snug'>{message}</p>
-            <div className='flex gap-1.5 justify-end'>
+        <dialog
+            ref={dialogRef}
+            closedby='closerequest'
+            aria-labelledby={titleId}
+            onClose={handleClose}
+            className='app-dialog w-[calc(100%-2.5rem)] max-w-sm rounded-2xl border-0 bg-[var(--paper-2)] p-5 text-[var(--ink)] shadow-[0_24px_64px_rgba(0,0,0,0.6)]'
+        >
+            <h1 id={titleId} className='m-0 text-[14px] font-medium leading-snug'>
+                {message}
+            </h1>
+            <form method='dialog' className='mt-4 flex justify-end gap-2'>
                 <button
-                    onClick={onCancel}
-                    className='px-2 py-0.5 text-[11px] text-[var(--ink-mute)] hover:text-[var(--ink)] rounded-md transition-colors'
+                    type='submit'
+                    value='cancel'
+                    autoFocus
+                    className='min-h-6 rounded-md px-2.5 py-1 text-[12px] text-[var(--ink-mute)] transition-colors hover:text-[var(--ink)]'
                 >
                     Cancel
                 </button>
                 <button
-                    ref={confirmRef}
-                    onClick={onConfirm}
-                    className='px-2 py-0.5 text-[11px] font-medium text-white bg-red-500/60 hover:bg-red-500/80 rounded-md transition-colors'
+                    type='submit'
+                    value='confirm'
+                    className='min-h-6 rounded-md bg-red-500/60 px-2.5 py-1 text-[12px] font-medium text-white transition-colors hover:bg-red-500/80'
                 >
                     {confirmLabel}
                 </button>
-            </div>
-        </div>
+            </form>
+        </dialog>
     )
 }

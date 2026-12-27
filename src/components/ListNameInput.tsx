@@ -1,7 +1,6 @@
 'use client'
 
 import type { KeyboardEvent, RefObject } from 'react'
-import { isImeComposing } from '@/lib/keyboard'
 
 interface ListNameInputProps {
     value: string
@@ -27,7 +26,7 @@ export function ListNameInput({
     function handleKeyDown(e: KeyboardEvent) {
         if (e.key === 'Enter') {
             e.preventDefault()
-            if (isImeComposing(e)) return
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
             onCreate()
         }
         if (e.key === 'Escape') {

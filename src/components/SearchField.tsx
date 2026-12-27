@@ -10,6 +10,8 @@ interface SearchFieldProps {
     autoFocus?: boolean
     className?: string
     disabled?: boolean
+    id?: string
+    ariaLabel?: string
 }
 
 function SearchIcon() {
@@ -35,7 +37,17 @@ function SearchIcon() {
  * border, raised surface, brand focus, leading magnifier in a 40px box, and a
  * clear button. (bg uses --paper-3 — the dark theme's raised surface, the
  * equivalent of the viewer's light --paper.) */
-export function SearchField({ value, onChange, placeholder, onKeyDown, autoFocus, className, disabled }: SearchFieldProps) {
+export function SearchField({
+    value,
+    onChange,
+    placeholder,
+    onKeyDown,
+    autoFocus,
+    className,
+    disabled,
+    id,
+    ariaLabel,
+}: SearchFieldProps) {
     return (
         <div
             className={clsx(
@@ -51,6 +63,8 @@ export function SearchField({ value, onChange, placeholder, onKeyDown, autoFocus
                 <SearchIcon />
             </span>
             <input
+                id={id}
+                aria-label={ariaLabel}
                 type='text'
                 value={value}
                 onChange={(e) => onChange(e.target.value)}

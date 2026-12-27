@@ -128,6 +128,28 @@
     }
 }
 
+/* Native modal dialogs keep the panel centered in the top layer while
+   containing scroll chaining and applying the shared backdrop. */
+dialog.app-dialog {
+    margin: auto;
+}
+
+dialog.app-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+dialog.app-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(4px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+
+dialog.app-dialog:modal {
+    overscroll-behavior: contain;
+}
+
 /* Header/footer chrome always uses Fredoka 400 (matches landing/viewer). */
 .lab-header {
     font-family: var(--font-fredoka), ui-sans-serif, system-ui, sans-serif;
@@ -228,6 +250,20 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
+    html,
+    body,
+    .flex.h-screen.flex-col.overflow-y-auto {
+        scroll-behavior: auto;
+    }
+
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+
     .collection-progress-fill,
     .collection-progress-indeterminate {
         animation-duration: 0s;

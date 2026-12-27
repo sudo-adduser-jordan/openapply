@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useId, useMemo } from 'react'
 import clsx from 'clsx'
 import { SearchField } from './SearchField'
 import { Checkmark, XIcon, MinusIcon } from './icons'
@@ -38,6 +38,7 @@ export function SelectList({
     onClear,
     uppercase = false,
 }: SelectListProps) {
+    const searchId = useId()
     const includedSet = useMemo(() => new Set(included), [included])
     const excludedSet = useMemo(() => new Set(excluded), [excluded])
     const total = included.length + excluded.length
@@ -48,7 +49,7 @@ export function SelectList({
             onClick={() => onCycle(v)}
             title={mode === 'inc' ? 'Including — click to exclude' : 'Excluding — click to clear'}
             className={clsx(
-                'inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium',
+                'inline-flex min-h-6 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium',
                 uppercase && 'uppercase',
                 mode === 'inc'
                     ? 'bg-[var(--violet-tint)] text-[var(--violet-deep)]'
@@ -64,7 +65,7 @@ export function SelectList({
     return (
         <div>
             <div className='mb-2 flex items-center justify-between'>
-                <label className='text-[13px] font-medium text-[var(--ink)]'>
+                <label htmlFor={searchId} className='text-[13px] font-medium text-[var(--ink)]'>
                     {title}
                     {total > 0 && (
                         <span className='ml-1.5 text-[var(--ink-mute)]'>
@@ -75,7 +76,11 @@ export function SelectList({
                     )}
                 </label>
                 {total > 0 && (
-                    <button onClick={onClear} className='text-[11px] text-[var(--ink-mute)] transition-colors hover:text-[var(--ink)]'>
+                    <button
+                        type='button'
+                        onClick={onClear}
+                        className='inline-flex min-h-6 items-center text-[11px] text-[var(--ink-mute)] transition-colors hover:text-[var(--ink)]'
+                    >
                         Clear
                     </button>
                 )}
@@ -88,7 +93,7 @@ export function SelectList({
                 </div>
             )}
 
-            <SearchField value={searchText} onChange={onSearchChange} placeholder={placeholder} className='mb-2' />
+            <SearchField id={searchId} value={searchText} onChange={onSearchChange} placeholder={placeholder} className='mb-2' />
 
             {searchText.trim() && (
                 <div className='h-[190px] overflow-y-auto overscroll-contain rounded-xl border border-[var(--line)] p-1.5'>

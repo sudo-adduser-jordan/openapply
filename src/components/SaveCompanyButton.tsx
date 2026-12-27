@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useEffect, useCallback, useSyncExternalStore } from 'react'
+import { useState, useRef, useEffect, useCallback, useId, useSyncExternalStore } from 'react'
 import { useSavedCompanies } from '@/hooks/use-saved-companies'
 import clsx from 'clsx'
 import { ListPopover } from '@/components/ListPopover'
@@ -18,7 +18,7 @@ const variantStyles = {
         mainButton: 'transition-colors duration-200',
         mainButtonActive: 'text-blue-400 hover:text-blue-300',
         mainButtonInactive: 'text-[var(--ink-mute)] hover:text-[var(--ink-soft)]',
-        dropdownButton: 'ml-px p-0.5 text-[var(--ink-faint)] hover:text-[var(--ink-soft)] transition-colors',
+        dropdownButton: 'ml-px grid size-6 place-items-center text-[var(--ink-faint)] hover:text-[var(--ink-soft)] transition-colors',
         starSize: 14,
         starClass: '',
         showText: false,
@@ -30,7 +30,7 @@ const variantStyles = {
         mainButtonInactive:
             'bg-[color-mix(in_oklab,var(--fg)_8%,transparent)] text-[var(--ink-mute)] border-[var(--line)] hover:bg-[color-mix(in_oklab,var(--fg)_12%,transparent)] hover:border-[var(--line-strong)]',
         dropdownButton:
-            'inline-flex items-center px-1.5 py-1.5 rounded-r-full text-[12px] font-medium border transition-[border-color,background-color] duration-200 ease-in-out',
+            'inline-flex min-h-6 min-w-6 items-center justify-center rounded-r-full px-1.5 py-1.5 text-[12px] font-medium border transition-[border-color,background-color] duration-200 ease-in-out',
         starSize: 14,
         starClass: '',
         showText: true,
@@ -42,7 +42,7 @@ const variantStyles = {
         mainButtonInactive:
             'bg-[color-mix(in_oklab,var(--fg)_8%,transparent)] text-[var(--ink-mute)] border-[var(--line)] hover:bg-[color-mix(in_oklab,var(--fg)_12%,transparent)] hover:border-[var(--line-strong)]',
         dropdownButton:
-            'inline-flex items-center px-1 py-0.5 rounded-r-full text-[11px] md:text-[12px] font-medium border transition-[border-color,background-color] duration-200 ease-in-out',
+            'inline-flex min-h-6 min-w-6 items-center justify-center rounded-r-full px-1 py-0.5 text-[11px] md:text-[12px] font-medium border transition-[border-color,background-color] duration-200 ease-in-out',
         starSize: 10,
         starClass: 'md:w-[11px] md:h-[11px]',
         showText: true,
@@ -55,7 +55,9 @@ export function SaveCompanyButton({ name, slug, variant = 'compact', className }
     const [popoverOpen, setPopoverOpen] = useState(false)
     const [newListName, setNewListName] = useState('')
     const [creating, setCreating] = useState(false)
+    const containerRef = useRef<HTMLDivElement>(null)
     const popoverRef = useRef<HTMLDivElement>(null)
+    const popoverId = useId()
 
     const hydrated = useSyncExternalStore(
         useCallback(() => () => {}, []),
@@ -68,10 +70,12 @@ export function SaveCompanyButton({ name, slug, variant = 'compact', className }
     const showDropdown = watchlists.length > 1
     const cfg = variantStyles[variant]
 
+    const closePopover = useCallback(() => setPopoverOpen(false), [])
+
     useEffect(() => {
         if (!popoverOpen) return
         const handleClickOutside = (e: MouseEvent) => {
-            if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+            if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
                 setPopoverOpen(false)
                 setCreating(false)
                 setNewListName('')
@@ -111,10 +115,15 @@ export function SaveCompanyButton({ name, slug, variant = 'compact', className }
     }, [newListName, createList, addToList, name, slug])
 
     return (
-        <div className='relative inline-flex items-center'>
+        <div ref={containerRef} className='relative inline-flex items-center'>
             <button
+                type='button'
                 onClick={toggle}
-                className={clsx(cfg.mainButton, displayInActiveList ? cfg.mainButtonActive : cfg.mainButtonInactive, className)}
+                className={clsx(
+                    cfg.mainButton,
+                    displayInActiveList ? cfg.mainButtonActive : cfg.mainButtonInactive,
+                    className,
+                )}
                 aria-label={displayInActiveList ? 'Remove from watchlist' : 'Add to watchlist'}
             >
                 <StarIcon
@@ -132,12 +141,21 @@ export function SaveCompanyButton({ name, slug, variant = 'compact', className }
 
             {showDropdown && (
                 <>
-                    <button onClick={handleDropdownClick} className={cfg.dropdownButton} aria-label='Select watchlist'>
+                    <button
+                        type='button'
+                        onClick={handleDropdownClick}
+                        className={cfg.dropdownButton}
+                        aria-label='Select watchlist'
+                        aria-expanded={popoverOpen}
+                        aria-controls={popoverId}
+                    >
                         <ChevronDownIcon width={8} height={8} />
                     </button>
                     {popoverOpen && (
                         <ListPopover
+                            id={popoverId}
                             popoverRef={popoverRef}
+                            anchorRef={containerRef}
                             watchlists={watchlists}
                             isInList={isInList}
                             name={name}
@@ -148,7 +166,7 @@ export function SaveCompanyButton({ name, slug, variant = 'compact', className }
                             handleListToggle={handleListToggle}
                             handleCreateList={handleCreateList}
                             setCreating={setCreating}
-                            onClose={() => setPopoverOpen(false)}
+                            onClose={closePopover}
                         />
                     )}
                 </>

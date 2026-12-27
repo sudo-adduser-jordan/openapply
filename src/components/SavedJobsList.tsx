@@ -84,6 +84,7 @@ export function SavedJobsList({ jobs }: SavedJobsListProps) {
                         { value: 'location', label: 'Location' },
                     ]}
                     placeholder='Search saved jobs...'
+                    searchLabel='Search saved jobs'
                     resultCount={processedJobs.length}
                     searchResultLabel='saved jobs'
                 />

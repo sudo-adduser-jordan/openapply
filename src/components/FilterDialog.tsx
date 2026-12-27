@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useId, useRef } from 'react'
 import clsx from 'clsx'
 import type { JobMarker } from '@/types'
 import { getJobDate } from '@/utils/format'
@@ -11,7 +11,6 @@ import { XIcon } from './icons'
 import { isRemoteJob, matchesLocationFilter } from '@/utils/job-filters'
 import { matchesExperienceLevel } from '@/utils/job-filters'
 import { getSalaryValue } from '@/utils/format'
-import { isImeComposing } from '@/lib/keyboard'
 
 export interface FilterState {
     companies: string[]
@@ -99,7 +98,7 @@ interface FilterDialogProps {
 
 const pill = (active: boolean) =>
     clsx(
-        'inline-flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors',
+        'inline-flex min-h-6 cursor-pointer items-center gap-1.5 rounded-md px-3 py-1 text-[12px] font-medium transition-colors',
         active ? 'bg-[var(--violet-tint)] text-[var(--violet-deep)]' : 'bg-[var(--paper-3)] text-[var(--ink-soft)] hover:text-[var(--ink)]',
     )
 
@@ -132,16 +131,50 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
     const [filters, setFilters] = useState<FilterState>(() => current)
     const [companySearchText, setCompanySearchText] = useState('')
     const [locationSearchText, setLocationSearchText] = useState('')
+    const dialogRef = useRef<HTMLDialogElement>(null)
+    const titleId = useId()
 
-    // Close on Escape
+    useEffect(() => {
+        const dialog = dialogRef.current
+        if (!dialog) return
+        if (isOpen) {
+            if (!dialog.open) dialog.showModal()
+        } else if (dialog.open) {
+            dialog.close()
+        }
+    }, [isOpen])
+
     useEffect(() => {
         if (!isOpen) return
-        const handleKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') onClose()
+        const dialog = dialogRef.current
+        if (!dialog) return
+        dialog.setAttribute('closedby', 'any')
+        if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) {
+            return
         }
-        window.addEventListener('keydown', handleKeyDown)
-        return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [isOpen, onClose])
+        const isOutside = (event: PointerEvent) => {
+            const rect = dialog.getBoundingClientRect()
+            return (
+                event.clientX < rect.left ||
+                event.clientX > rect.right ||
+                event.clientY < rect.top ||
+                event.clientY > rect.bottom
+            )
+        }
+        let pressedOutside = false
+        const handlePointerDown = (event: PointerEvent) => {
+            pressedOutside = isOutside(event)
+        }
+        const handlePointerUp = (event: PointerEvent) => {
+            if (pressedOutside && isOutside(event)) dialog.close()
+        }
+        dialog.addEventListener('pointerdown', handlePointerDown)
+        dialog.addEventListener('pointerup', handlePointerUp)
+        return () => {
+            dialog.removeEventListener('pointerdown', handlePointerDown)
+            dialog.removeEventListener('pointerup', handlePointerUp)
+        }
+    }, [isOpen])
 
     const companies = useMemo(() => {
         const c = new Set<string>()
@@ -213,18 +246,20 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
         setLocationSearchText('')
     }
 
-    if (!isOpen) return null
-
     return (
-        <div className='fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-5 sm:p-6' onClick={onClose}>
-            <div
-                className='flex max-h-[86vh] w-full max-w-[860px] flex-col rounded-2xl bg-[var(--paper-2)] text-[var(--ink)] shadow-[0_24px_64px_rgba(0,0,0,0.6)]'
-                onClick={(e) => e.stopPropagation()}
-            >
+        <dialog
+            ref={dialogRef}
+            closedby='any'
+            aria-labelledby={titleId}
+            onClose={() => {
+                if (isOpen) onClose()
+            }}
+            className='app-dialog max-h-[86vh] w-[calc(100%-2.5rem)] max-w-[860px] border-0 bg-[var(--paper-2)] p-0 text-[var(--ink)] shadow-[0_24px_64px_rgba(0,0,0,0.6)]'
+        >
                 {/* Header */}
                 <div className='flex items-center justify-between px-5 py-4'>
                     <div className='flex items-center gap-2'>
-                        <h2 className='lab-header m-0 text-[16px] font-normal tracking-tight'>Filter jobs</h2>
+                        <h1 id={titleId} className='lab-header m-0 text-[16px] font-normal tracking-tight'>Filter jobs</h1>
                         {activeCount > 0 && (
                             <span className='rounded-md bg-[var(--violet-tint)] px-2 py-0.5 text-[11px] font-medium text-[var(--violet-deep)]'>
                                 {activeCount} active
@@ -232,6 +267,7 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
                         )}
                     </div>
                     <button
+                        type='button'
                         onClick={onClose}
                         className='grid size-7 place-items-center rounded-md text-[var(--ink-mute)] transition-colors hover:bg-[var(--paper-3)] hover:text-[var(--ink)]'
                         aria-label='Close'
@@ -241,17 +277,18 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
                 </div>
 
                 {/* Content */}
-                <div className='flex-1 space-y-5 overflow-y-auto p-5'>
+                <div className='min-h-0 flex-1 space-y-5 overflow-y-auto p-5'>
                     {/* Keyword search */}
                     <div>
-                        <label className={labelCls}>Search by keyword</label>
+                        <label htmlFor='filter-keyword-search' className={labelCls}>Search by keyword</label>
                         <SearchField
+                            id='filter-keyword-search'
                             value={filters.searchText}
                             onChange={(v) => setFilters((f) => ({ ...f, searchText: v }))}
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
                                     e.preventDefault()
-                                    if (isImeComposing(e)) return
+                                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
                                     handleApply()
                                 }
                             }}
@@ -261,7 +298,7 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
 
                     {/* Quick filters */}
                     <div>
-                        <label className={labelCls}>Quick filters</label>
+                        <span className={labelCls}>Quick filters</span>
                         <div className='flex flex-wrap gap-2'>
                             <button
                                 onClick={() =>
@@ -302,7 +339,7 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
 
                     {/* Sort */}
                     <div>
-                        <label className={labelCls}>Sort by</label>
+                        <span className={labelCls}>Sort by</span>
                         <div className='flex flex-wrap gap-2'>
                             {[
                                 { value: 'recent', label: 'Recent' },
@@ -326,7 +363,7 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
                     {/* Segmented controls (click an active one to clear it) */}
                     <div className='grid grid-cols-1 gap-5 sm:grid-cols-2'>
                         <div>
-                            <label className={labelCls}>Posted within</label>
+                            <span className={labelCls}>Posted within</span>
                             <div className='flex flex-wrap gap-2'>
                                 {POSTED_OPTIONS.map((o) => (
                                     <button
@@ -345,7 +382,7 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
                             </div>
                         </div>
                         <div>
-                            <label className={labelCls}>Experience</label>
+                            <span className={labelCls}>Experience</span>
                             <div className='flex flex-wrap gap-2'>
                                 {EXPERIENCE_LEVELS.map((o) => (
                                     <button
@@ -364,7 +401,7 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
                             </div>
                         </div>
                         <div className='sm:col-span-2'>
-                            <label className={labelCls}>Salary</label>
+                            <span className={labelCls}>Salary</span>
                             <div className='flex flex-wrap gap-2'>
                                 {SALARY_TIERS.map((o) => (
                                     <button
@@ -415,6 +452,7 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
                 {/* Footer */}
                 <div className='flex items-center justify-between gap-4 px-5 py-4'>
                     <button
+                        type='button'
                         onClick={handleReset}
                         disabled={activeCount === 0}
                         className='text-[13px] text-[var(--ink-mute)] transition-colors hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-40'
@@ -423,20 +461,21 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
                     </button>
                     <div className='flex items-center gap-2'>
                         <button
+                            type='button'
                             onClick={onClose}
-                            className='rounded-md bg-[var(--paper-3)] px-4 py-1.5 text-[13px] font-medium text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]'
+                            className='min-h-6 rounded-md bg-[var(--paper-3)] px-4 py-1.5 text-[13px] font-medium text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]'
                         >
                             Cancel
                         </button>
                         <button
+                            type='button'
                             onClick={handleApply}
-                            className='rounded-md bg-[var(--violet-solid)] px-4 py-1.5 text-[13px] font-medium text-white transition-colors hover:bg-[var(--violet-solid-hover)]'
+                            className='min-h-6 rounded-md bg-[var(--violet-solid)] px-4 py-1.5 text-[13px] font-medium text-white transition-colors hover:bg-[var(--violet-solid-hover)]'
                         >
                             Show {matchCount.toLocaleString()} {matchCount === 1 ? 'job' : 'jobs'}
                         </button>
                     </div>
                 </div>
-            </div>
-        </div>
+        </dialog>
     )
 }
