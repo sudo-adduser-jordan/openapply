@@ -1,6 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { listen } from '@tauri-apps/api/event'
-import { loadAts, loadCompanies, loadJobs, loadWatchlists } from '@/lib/backend'
+import {
+    loadAts,
+    loadCompanies,
+    loadJobs,
+    loadWatchlists,
+    pauseOpenatsForBackground,
+    resumeOpenatsFromBackground,
+} from '@/lib/backend'
 import { IS_STATIC_PARQUET } from '@/lib/data-source'
 import { logError } from '@/lib/logger'
 import type { JobMarker, OpenatsProgress, SqliteTableRow, WatchlistCategory } from '@/types'
@@ -126,6 +133,27 @@ export function DataProvider({ children }: { children: ReactNode }) {
             unlisten?.()
             if (refreshTimer !== null) clearTimeout(refreshTimer)
         }
+    }, [jobs.retry])
+
+    useEffect(() => {
+        if (IS_STATIC_PARQUET) return
+        const isAndroidWebView = /Android/i.test(navigator.userAgent)
+        if (!isAndroidWebView) return
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'hidden') {
+                void pauseOpenatsForBackground().catch(() => undefined)
+                return
+            }
+            if (document.visibilityState === 'visible') {
+                void resumeOpenatsFromBackground()
+                    .then((resumed) => {
+                        if (resumed) jobs.retry()
+                    })
+                    .catch(() => undefined)
+            }
+        }
+        document.addEventListener('visibilitychange', handleVisibilityChange)
+        return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
     }, [jobs.retry])
 
     const value = useMemo(

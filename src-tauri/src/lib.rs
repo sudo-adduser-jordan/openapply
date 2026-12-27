@@ -17,7 +17,9 @@ use openats_core::pipeline::{PauseControl, PipelineProgress, PipelineSummary};
 use openats_core::validate::{validate_job_urls, ValidationSummary};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+#[cfg(desktop)]
+use tauri::RunEvent;
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{oneshot, Mutex};
 use tokio::time::{sleep, Instant};
@@ -102,6 +104,7 @@ struct CollectionsState {
     active: Vec<ActiveCollection>,
     waiters: HashMap<u64, oneshot::Sender<Result<PipelineSummary, String>>>,
     last_finished: Option<FinishedCollectionSnapshot>,
+    background_paused: Vec<u64>,
 }
 
 struct OpenatsState {
@@ -119,6 +122,7 @@ impl Default for OpenatsState {
                 active: Vec::new(),
                 waiters: HashMap::new(),
                 last_finished: None,
+                background_paused: Vec::new(),
             })),
             mutation_active: Arc::new(AtomicBool::new(false)),
             shutting_down: Arc::new(AtomicBool::new(false)),
@@ -1046,6 +1050,102 @@ async fn openats_resume(
     result
 }
 
+fn pause_collections_for_background(
+    collections: &mut CollectionsState,
+) -> (Vec<u64>, Vec<PipelineProgress>) {
+    let mut paused_ids = Vec::new();
+    let mut progress_updates = Vec::new();
+    for active in &collections.active {
+        let mut latest = active
+            .progress
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if latest.paused || latest.done {
+            continue;
+        }
+        active.pause.pause();
+        latest.paused = true;
+        paused_ids.push(active.id);
+        progress_updates.push(latest.clone());
+    }
+    if !paused_ids.is_empty() {
+        collections.background_paused = paused_ids.clone();
+        collections.revision += 1;
+    }
+    (paused_ids, progress_updates)
+}
+
+fn resume_collections_from_background(collections: &mut CollectionsState) -> Vec<PipelineProgress> {
+    let paused_ids = std::mem::take(&mut collections.background_paused);
+    if paused_ids.is_empty() {
+        return Vec::new();
+    }
+    let mut progress_updates = Vec::new();
+    for active in &collections.active {
+        if !paused_ids.contains(&active.id) {
+            continue;
+        }
+        let mut latest = active
+            .progress
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if latest.done {
+            continue;
+        }
+        active.pause.resume();
+        latest.paused = false;
+        progress_updates.push(latest.clone());
+    }
+    if !progress_updates.is_empty() {
+        collections.revision += 1;
+    }
+    progress_updates
+}
+
+#[tauri::command]
+async fn openats_pause_for_background(
+    app: AppHandle,
+    state: State<'_, OpenatsState>,
+) -> Result<Vec<u64>, String> {
+    let (paused_ids, progress_updates, snapshot) = {
+        let mut collections = state.collections.lock().await;
+        let (paused_ids, progress_updates) = pause_collections_for_background(&mut collections);
+        if paused_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        (
+            paused_ids,
+            progress_updates,
+            collections_snapshot(&collections),
+        )
+    };
+    for progress in progress_updates {
+        emit_progress(&app, progress);
+    }
+    emit_collections_snapshot(&app, &snapshot);
+    Ok(paused_ids)
+}
+
+#[tauri::command]
+async fn openats_resume_from_background(
+    app: AppHandle,
+    state: State<'_, OpenatsState>,
+) -> Result<bool, String> {
+    let (progress_updates, snapshot) = {
+        let mut collections = state.collections.lock().await;
+        let progress_updates = resume_collections_from_background(&mut collections);
+        if progress_updates.is_empty() {
+            return Ok(false);
+        }
+        (progress_updates, collections_snapshot(&collections))
+    };
+    for progress in progress_updates {
+        emit_progress(&app, progress);
+    }
+    emit_collections_snapshot(&app, &snapshot);
+    Ok(true)
+}
+
 async fn cancel_collections(state: &OpenatsState, job_id: Option<u64>) -> bool {
     let collections = state.collections.lock().await;
     let mut cancelled = false;
@@ -1259,7 +1359,7 @@ fn wait_for_active_collections(state: &OpenatsState) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .manage(OpenatsState::default())
         .setup(|app| {
             let log_dir = app
@@ -1300,17 +1400,19 @@ pub fn run() {
             let mut event = WideEvent::start("app_started");
             event.success().emit();
             Ok(())
-        })
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            let mut event = WideEvent::start("single_instance_focus");
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-                event.success().emit();
-            } else {
-                event.error("main window not found");
-            }
-        }))
+        });
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        let mut event = WideEvent::start("single_instance_focus");
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.set_focus();
+            event.success().emit();
+        } else {
+            event.error("main window not found");
+        }
+    }));
+    let app = builder
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -1327,6 +1429,8 @@ pub fn run() {
             openats_progress,
             openats_pause,
             openats_resume,
+            openats_pause_for_background,
+            openats_resume_from_background,
             openats_cancel,
             openats_discover_verify,
             openats_validate_jobs,
@@ -1338,6 +1442,7 @@ pub fn run() {
         .expect("error while building OpenApply");
 
     app.run(|app_handle, event| {
+        #[cfg(desktop)]
         if let RunEvent::ExitRequested { api, code, .. } = event {
             if code.is_some() {
                 return;
@@ -1390,5 +1495,99 @@ pub fn run() {
                 app_handle.exit(0);
             });
         }
+        #[cfg(not(desktop))]
+        let _ = (app_handle, event);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn active_collection(id: u64, paused: bool) -> ActiveCollection {
+        let pause = PauseControl::new();
+        if paused {
+            pause.pause();
+        }
+        ActiveCollection {
+            id,
+            key: format!("company:{id}"),
+            kind: "company".to_string(),
+            targets: vec![format!("company-{id}")],
+            label: format!("Company {id}"),
+            request: CollectionRequest::Company {
+                companies: vec![format!("company-{id}")],
+            },
+            started: StdInstant::now(),
+            cancel: CancellationToken::new(),
+            pause,
+            progress: Arc::new(StdMutex::new(PipelineProgress {
+                processed: 0,
+                total: 10,
+                jobs_collected: 0,
+                jobs_persisted: 0,
+                failures: 0,
+                ats: None,
+                slug: None,
+                error: None,
+                done: false,
+                paused,
+                job_id: Some(id),
+            })),
+        }
+    }
+
+    fn collections_with(active: Vec<ActiveCollection>) -> CollectionsState {
+        CollectionsState {
+            revision: 0,
+            next_id: 3,
+            active,
+            waiters: HashMap::new(),
+            last_finished: None,
+            background_paused: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn background_pause_then_resume_only_touches_running_jobs() {
+        let mut collections = collections_with(vec![
+            active_collection(1, false),
+            active_collection(2, true),
+        ]);
+
+        let (paused_ids, updates) = pause_collections_for_background(&mut collections);
+        assert_eq!(paused_ids, vec![1]);
+        assert_eq!(updates.len(), 1);
+        assert!(collections.active[0].pause.is_paused());
+        assert!(collections.active[1].pause.is_paused());
+        assert_eq!(collections.revision, 1);
+
+        let resumed = resume_collections_from_background(&mut collections);
+        assert_eq!(resumed.len(), 1);
+        assert_eq!(resumed[0].job_id, Some(1));
+        assert!(!collections.active[0].pause.is_paused());
+        assert!(collections.active[1].pause.is_paused());
+        assert!(collections.background_paused.is_empty());
+        assert_eq!(collections.revision, 2);
+
+        assert!(resume_collections_from_background(&mut collections).is_empty());
+        assert_eq!(collections.revision, 2);
+    }
+
+    #[test]
+    fn background_pause_ignores_finished_and_already_paused_jobs() {
+        let finished = active_collection(3, false);
+        finished
+            .progress
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .done = true;
+        let mut collections = collections_with(vec![active_collection(2, true), finished]);
+
+        let (paused_ids, updates) = pause_collections_for_background(&mut collections);
+        assert!(paused_ids.is_empty());
+        assert!(updates.is_empty());
+        assert_eq!(collections.revision, 0);
+        assert!(collections.background_paused.is_empty());
+    }
 }

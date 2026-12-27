@@ -24,9 +24,31 @@ const cn = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(' ')
 export function PageHeader({ rightAction, showNav = true, showCollectionProgress = true }: PageHeaderProps) {
     const [menuOpen, setMenuOpen] = useState(false)
     const menuRef = useRef<HTMLDivElement>(null)
+    const headerRef = useRef<HTMLElement>(null)
     const menuId = useId()
 
     const closeMenu = useCallback(() => setMenuOpen(false), [])
+
+    useEffect(() => {
+        const header = headerRef.current
+        if (!header) return
+        const updateHeight = () => {
+            document.documentElement.style.setProperty(
+                '--header-height',
+                `${Math.round(header.getBoundingClientRect().height)}px`,
+            )
+        }
+        updateHeight()
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateHeight)
+        observer?.observe(header)
+        window.addEventListener('resize', updateHeight)
+        window.visualViewport?.addEventListener('resize', updateHeight)
+        return () => {
+            observer?.disconnect()
+            window.removeEventListener('resize', updateHeight)
+            window.visualViewport?.removeEventListener('resize', updateHeight)
+        }
+    }, [])
 
     useEffect(() => {
         if (!menuOpen) return
@@ -60,7 +82,10 @@ export function PageHeader({ rightAction, showNav = true, showCollectionProgress
     }, [menuOpen, closeMenu])
 
     return (
-        <header className='lab-header sticky top-0 z-50 border-b border-dotted border-[var(--line)] bg-[color:var(--shell)]/90 px-6 py-3.5 backdrop-blur-md'>
+        <header
+            ref={headerRef}
+            className='app-header lab-header sticky top-0 z-50 border-b border-dotted border-[var(--line)] bg-[color:var(--shell)]/90 px-6 py-3.5 backdrop-blur-md'
+        >
             <div className='flex items-center justify-between gap-6'>
                 <Link
                     to='/'
@@ -101,7 +126,7 @@ export function PageHeader({ rightAction, showNav = true, showCollectionProgress
                         ref={menuRef}
                         id={menuId}
                         {...(supportsPopover() ? { popover: 'auto' as const } : {})}
-                        className='fixed bottom-auto left-0 right-0 top-[57px] z-50 m-0 h-auto max-h-[calc(100vh-57px)] overflow-y-auto border-b-2 border-dotted border-[var(--line-strong)] bg-[var(--shell)] px-4 py-4 shadow-xl md:hidden'
+                        className='mobile-nav-panel fixed bottom-auto left-0 right-0 z-50 m-0 h-auto overflow-y-auto border-b-2 border-dotted border-[var(--line-strong)] bg-[var(--shell)] px-4 py-4 shadow-xl md:hidden'
                     >
                         <nav className='flex flex-col gap-1' aria-label='Mobile navigation'>
                             {MOBILE_NAV_ITEMS.map((item) => {

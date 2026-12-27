@@ -7,10 +7,10 @@ export default function WatchlistPage() {
     return (
         <JobsAndWatchlistsGate>
             {(jobs, watchlistCategories) => (
-                <div className='flex h-screen flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
+                <div className='viewport-scroll flex h-dvh flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
                     <PageHeader />
 
-                    <main className='mx-auto w-full max-w-5xl px-6 pb-16 pt-8'>
+                    <main className='mx-auto w-full max-w-5xl px-6 pb-16 pt-8 max-sm:px-4'>
                         <div className='mb-6'>
                             <h1 className='text-3xl font-semibold tracking-tight md:text-4xl'>Watchlists</h1>
                             <p className='mt-1 text-[14px] text-[var(--ink-mute)]'>

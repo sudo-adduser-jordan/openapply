@@ -30,8 +30,10 @@
 - Desktop runtime reads SQLite only (`openats.db` in the app data dir). First-run seeding imports bundled `data/companies.parquet` and `data/watchlists/*.parquet`, derives `ats` rows, and records `seed_version` in `app_meta`. When jobs are empty, nav routes render the `StartCollectionPage` collection prompt; the Data page loads with no jobs and jobs come from local collection. The pipeline flushes each completed company batch to SQLite, supports pause/resume, and emits persisted-row progress so data and loading bars update during collection. The Data page collection controls start additional company/watchlist/all-company jobs immediately so they run concurrently, reject duplicate running targets, and provide searchable company and watchlist pickers.
 - Remote URLs in `crates/openapply-core/src/datasets.rs` are legacy helpers; desktop initialization uses bundled `data/`.
 - `crates/openats-core` owns the collector pipeline: models, normalization, SQLite schema/views, parquet I/O, collectors, discovery, validation, pipeline.
-- Static build: `.env.github-pages` sets `VITE_DATA_SOURCE=parquet`; `src/lib/parquet-web.ts` loads `jobs_recent.parquet` (24h), companies, and watchlists; ATS rows derive from companies; Tauri/SQLite controls are hidden.
-- External links go through `src/lib/external-links.ts`; desktop opens only `http`/`https` via `open_external`.
+- Static build: `.env.github-pages` sets `VITE_DATA_SOURCE=parquet`; `src/lib/parquet-web.ts` loads `jobs_recent.parquet` (24h), companies, and watchlists; ATS rows derive from companies; Tauri/SQLite controls are hidden. GitHub Pages mode also generates the PWA manifest/service worker; desktop and native builds must not register one.
+- Android mobile uses the same Tauri backend/SQLite path. Desktop-only plugins and exit handling stay under `#[cfg(desktop)]`; `DataProvider` pauses running collection jobs for background/foreground transitions in the Android WebView. Native iOS is deferred.
+- Mobile UI uses `dvh`, safe-area padding, bottom-sheet dialogs at phone widths, and 44px coarse-pointer targets. Check `max-sm`, `sm`, `md`, and hover-only controls when adding UI.
+- External links go through `src/lib/external-links.ts`; native targets open only `http`/`https` via `open_external`, static web opens a browser tab.
 - Saved jobs, applied jobs, and custom watchlists stay in browser local storage.
 - Tests live in `test/` under jsdom; wrap route-dependent components in `MemoryRouter`.
 

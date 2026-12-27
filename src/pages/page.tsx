@@ -3,7 +3,7 @@ import { GithubIcon, ArrowRightIcon } from '@/components/icons'
 
 export default function LandingPage() {
     return (
-        <div className='flex h-screen flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
+        <div className='viewport-scroll flex h-dvh flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
             <main className='relative flex flex-1 items-center justify-center overflow-hidden'>
                 <div className='overflow-hidden bg-transparent px-6'>
                     <div className='relative z-20 mx-auto max-w-[720px] text-center'>

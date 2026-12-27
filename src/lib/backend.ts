@@ -77,6 +77,14 @@ export async function getOpenatsCollections(): Promise<OpenatsCollectionsSnapsho
     return invoke<OpenatsCollectionsSnapshot>('openats_collections')
 }
 
+export async function pauseOpenatsForBackground(): Promise<number[]> {
+    return invoke<number[]>('openats_pause_for_background')
+}
+
+export async function resumeOpenatsFromBackground(): Promise<boolean> {
+    return invoke<boolean>('openats_resume_from_background')
+}
+
 export async function cancelOpenatsCollection(jobId?: number): Promise<boolean> {
     return invoke<boolean>('openats_cancel', { jobId: jobId ?? null })
 }

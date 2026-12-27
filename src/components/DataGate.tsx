@@ -8,9 +8,9 @@ import { StartCollectionPage } from './StartCollectionPage'
 
 export function DataState({ loading, error, onRetry }: { loading: boolean; error: string | null; onRetry: () => void }) {
     return (
-        <div className='flex min-h-screen flex-col bg-[var(--bg)] text-[var(--ink)]'>
+        <div className='viewport-scroll flex min-h-dvh flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
             <PageHeader />
-            <main className='flex flex-1 items-center justify-center px-6 py-16'>
+            <main className='flex flex-1 items-center justify-center px-6 py-16 max-sm:px-4'>
                 {loading ? (
                     <div role='status' className='flex flex-col items-center gap-3 text-center'>
                         <span

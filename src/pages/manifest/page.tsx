@@ -128,10 +128,10 @@ function ManifestContent({
     ]
 
     return (
-        <div className='flex h-screen flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
+        <div className='viewport-scroll flex h-dvh flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
             <PageHeader showCollectionProgress={false} />
 
-            <main className='mx-auto w-full max-w-7xl px-6 py-12 md:py-16'>
+            <main className='mx-auto w-full max-w-7xl px-6 py-12 max-sm:px-4 md:py-16'>
                 <header className='mb-14'>
                     <h1 className='text-3xl font-semibold tracking-tight md:text-4xl'>Data</h1>
                     <p className='mt-2 text-sm text-[var(--ink-soft)]'>
@@ -149,10 +149,14 @@ function ManifestContent({
                 )}
 
                 {IS_STATIC_PARQUET && (
-                    <div className='mb-6 flex items-center gap-2'>
+                    <div className='mb-6 flex flex-wrap items-center gap-2'>
                         <span className='inline-flex items-center gap-1.5 rounded-md border border-[var(--line)] bg-[var(--paper)] px-3 py-1 text-xs font-medium text-[var(--muted)]'>
                             <span aria-hidden='true' className='inline-block size-1.5 rounded-full bg-[var(--c-emerald)]' />
                             24h retention
+                        </span>
+                        <span className='text-xs text-[var(--muted)]'>
+                            Browser mode shows recent jobs only. Collection controls are unavailable; saved jobs, applications,
+                            and watchlists stay on this device.
                         </span>
                     </div>
                 )}

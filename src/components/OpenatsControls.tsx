@@ -405,7 +405,7 @@ export function OpenatsControls({
                                         onMouseDown={(event) => event.preventDefault()}
                                         onMouseEnter={() => setActiveCompanyIndex(index)}
                                         onClick={() => selectCompany(option)}
-                                        className={`cursor-pointer rounded px-2.5 py-1.5 text-xs ${
+                                        className={`flex min-h-11 cursor-pointer flex-col justify-center rounded px-2.5 py-1.5 text-xs sm:min-h-0 ${
                                             index === activeCompanyIndex
                                                 ? 'bg-[var(--paper-3)] text-[var(--ink)]'
                                                 : 'text-[var(--ink-soft)] hover:bg-[var(--paper-3)] hover:text-[var(--ink)]'
@@ -479,7 +479,7 @@ export function OpenatsControls({
                                         onMouseDown={(event) => event.preventDefault()}
                                         onMouseEnter={() => setActiveWatchlistIndex(index)}
                                         onClick={() => selectWatchlist(option)}
-                                        className={`cursor-pointer rounded px-2.5 py-1.5 text-xs ${
+                                        className={`flex min-h-11 cursor-pointer flex-col justify-center rounded px-2.5 py-1.5 text-xs sm:min-h-0 ${
                                             index === activeWatchlistIndex
                                                 ? 'bg-[var(--paper-3)] text-[var(--ink)]'
                                                 : 'text-[var(--ink-soft)] hover:bg-[var(--paper-3)] hover:text-[var(--ink)]'

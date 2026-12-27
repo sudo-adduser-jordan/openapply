@@ -56,12 +56,29 @@ export function ListPopover({
             const anchor = anchorRef.current
             if (!anchor) return
             const rect = anchor.getBoundingClientRect()
+            const viewport = window.visualViewport
+            const viewportWidth = viewport?.width ?? window.innerWidth
+            const viewportHeight = viewport?.height ?? window.innerHeight
+            const viewportLeft = viewport?.offsetLeft ?? 0
+            const viewportTop = viewport?.offsetTop ?? 0
+            const edge = 8
+            const width = Math.min(popover.offsetWidth || 200, viewportWidth - edge * 2)
+            const anchorRight = rect.right - viewportLeft
+            const right = Math.min(
+                Math.max(edge, viewportWidth - anchorRight),
+                Math.max(edge, viewportWidth - width - edge),
+            )
+            const top = rect.bottom + 6
+            const maxHeight = Math.max(120, viewportHeight - (top - viewportTop) - edge)
             popover.style.position = 'fixed'
-            popover.style.top = `${rect.bottom + 6}px`
-            popover.style.right = `${Math.max(8, window.innerWidth - rect.right)}px`
+            popover.style.top = `${top}px`
+            popover.style.right = `${right}px`
             popover.style.bottom = 'auto'
             popover.style.left = 'auto'
             popover.style.margin = '0'
+            popover.style.maxWidth = `${viewportWidth - edge * 2}px`
+            popover.style.maxHeight = `${maxHeight}px`
+            popover.style.overflowY = 'auto'
         }
         updatePosition()
         try {
@@ -76,11 +93,15 @@ export function ListPopover({
         popover.addEventListener('toggle', handleToggle)
         window.addEventListener('resize', updatePosition)
         window.addEventListener('scroll', updatePosition, true)
+        window.visualViewport?.addEventListener('resize', updatePosition)
+        window.visualViewport?.addEventListener('scroll', updatePosition)
         return () => {
             document.removeEventListener('keydown', handleKeyDown)
             popover.removeEventListener('toggle', handleToggle)
             window.removeEventListener('resize', updatePosition)
             window.removeEventListener('scroll', updatePosition, true)
+            window.visualViewport?.removeEventListener('resize', updatePosition)
+            window.visualViewport?.removeEventListener('scroll', updatePosition)
             try {
                 if (popover.matches(':popover-open')) popover.hidePopover()
             } catch {

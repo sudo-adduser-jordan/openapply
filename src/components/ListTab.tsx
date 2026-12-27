@@ -98,7 +98,7 @@ export function ListTab({
                                     e.stopPropagation()
                                     onStartRename()
                                 }}
-                                className='grid size-6 place-items-center rounded text-[var(--ink-mute)] opacity-0 transition-opacity hover:text-[var(--ink)] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100'
+                                className='hover-reveal grid size-6 place-items-center rounded text-[var(--ink-mute)] transition-opacity hover:text-[var(--ink)]'
                                 aria-label={`Rename ${list.name}`}
                             >
                                 <PencilIcon width={10} height={10} />
@@ -110,7 +110,7 @@ export function ListTab({
                                     e.stopPropagation()
                                     onConfirmDelete()
                                 }}
-                                className='grid size-6 place-items-center rounded text-[var(--ink-mute)] opacity-0 transition-opacity hover:text-red-400 focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100'
+                                className='hover-reveal grid size-6 place-items-center rounded text-[var(--ink-mute)] transition-opacity hover:text-red-400'
                                 aria-label={`Delete ${list.name}`}
                             >
                                 <XIcon width={10} height={10} />

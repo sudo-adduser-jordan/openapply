@@ -62,6 +62,33 @@ tasks:
         cmds:
             - 'npm run build{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
 
+    build-pwa:
+        desc: Build the installable GitHub Pages PWA
+        deps: [install]
+        cmds:
+            - 'npm run build:pages{{if .CLI_ARGS}} -- {{.CLI_ARGS}}{{end}}'
+
+    mobile-android-init:
+        desc: Generate the Android host project
+        deps: [install]
+        preconditions:
+            - sh: test -n "$ANDROID_HOME$ANDROID_SDK_ROOT" || command -v sdkmanager >/dev/null 2>&1
+              msg: Android SDK is required to generate the Android project
+        cmds:
+            - 'npm run tauri -- android init{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}'
+
+    mobile-android-dev:
+        desc: Run the Android app on an emulator or device
+        deps: [install]
+        cmds:
+            - 'npm run tauri -- android dev{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}'
+
+    mobile-android-build:
+        desc: Build the Android app
+        deps: [install]
+        cmds:
+            - 'npm run tauri -- android build{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}'
+
     test:
         desc: Run frontend tests
         deps: [install]

@@ -150,6 +150,99 @@ dialog.app-dialog:modal {
     overscroll-behavior: contain;
 }
 
+:root {
+    --target-size: 24px;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+}
+
+.app-header {
+    padding-top: calc(0.875rem + var(--safe-top));
+    padding-left: max(1.5rem, var(--safe-left));
+    padding-right: max(1.5rem, var(--safe-right));
+}
+
+.app-footer {
+    padding-bottom: calc(0.875rem + var(--safe-bottom));
+    padding-left: max(1.5rem, var(--safe-left));
+    padding-right: max(1.5rem, var(--safe-right));
+}
+
+.mobile-nav-panel {
+    top: var(--header-height, 57px);
+    max-height: calc(100dvh - var(--header-height, 57px));
+    padding-bottom: calc(1rem + var(--safe-bottom));
+    padding-left: max(1rem, var(--safe-left));
+    padding-right: max(1rem, var(--safe-right));
+    overscroll-behavior: contain;
+}
+
+.viewport-scroll {
+    scroll-padding-top: calc(var(--header-height, 57px) + 1rem);
+    scroll-padding-bottom: calc(1rem + var(--safe-bottom));
+}
+
+.hover-reveal {
+    opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    .hover-reveal {
+        opacity: 0;
+    }
+
+    .group:hover .hover-reveal,
+    .group:focus-within .hover-reveal,
+    .hover-reveal:focus-visible {
+        opacity: 1;
+    }
+}
+
+@media (max-width: 640px) {
+    dialog.app-dialog {
+        width: 100%;
+        max-width: none;
+        max-height: calc(100dvh - var(--safe-top) - 0.75rem);
+        margin: auto 0 0;
+        border-radius: 1rem 1rem 0 0;
+        padding-bottom: var(--safe-bottom);
+        overflow-y: auto;
+    }
+
+    dialog.app-dialog[open] {
+        overscroll-behavior: contain;
+    }
+}
+
+@media (pointer: coarse), (max-width: 640px) {
+    :root {
+        --target-size: 44px;
+    }
+
+    :where(button, select, textarea, input:not([type='checkbox'], [type='radio']), [role='button']) {
+        min-block-size: var(--target-size);
+        min-inline-size: var(--target-size);
+    }
+
+    :where(nav a) {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-block-size: var(--target-size);
+        min-inline-size: var(--target-size);
+    }
+
+    :where(button, a, input, select, textarea, [role='button']) {
+        touch-action: manipulation;
+    }
+
+    :where(input, textarea, select) {
+        font-size: 1rem;
+    }
+}
+
 /* Header/footer chrome always uses Fredoka 400 (matches landing/viewer). */
 .lab-header {
     font-family: var(--font-fredoka), ui-sans-serif, system-ui, sans-serif;
@@ -163,6 +256,7 @@ body {
     min-width: 320px;
     min-height: 100vh;
     /* overflow: hidden; */
+    min-height: 100dvh;
     background-color: var(--bg);
     color: var(--ink);
     font-family:
@@ -172,17 +266,25 @@ body {
         'Segoe UI',
         Roboto,
         sans-serif;
+    overflow-wrap: break-word;
 }
 
 html,
 body {
     width: 100%;
-    height: 100vh;
+}
+
+html {
+    height: 100%;
     scroll-behavior: smooth;
 }
 
+body {
+    min-height: 100%;
+}
+
 /* Page-level scroll containers — smooth scrolling for all pages */
-.flex.h-screen.flex-col.overflow-y-auto {
+.viewport-scroll {
     scroll-behavior: smooth;
 }
 
@@ -252,7 +354,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
     html,
     body,
-    .flex.h-screen.flex-col.overflow-y-auto {
+    .viewport-scroll {
         scroll-behavior: auto;
     }
 

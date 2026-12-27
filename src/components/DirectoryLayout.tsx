@@ -12,10 +12,10 @@ interface DirectoryLayoutProps {
 
 export default function DirectoryLayout({ title, stats, children }: DirectoryLayoutProps) {
     return (
-        <div className='flex h-screen flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
+        <div className='viewport-scroll flex h-dvh flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
             <PageHeader />
 
-            <main className='mx-auto w-full max-w-5xl space-y-8 px-6 pb-16 pt-8'>
+            <main className='mx-auto w-full max-w-5xl space-y-8 px-6 pb-16 pt-8 max-sm:px-4'>
                 <header>
                     <h1 className='text-3xl font-semibold tracking-tight md:text-4xl'>
                         {title}

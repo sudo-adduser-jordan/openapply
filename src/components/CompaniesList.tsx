@@ -147,9 +147,9 @@ function FilterModal({ open, onClose, children }: { open: boolean; onClose: () =
             onClose={() => {
                 if (open) onClose()
             }}
-            className='app-dialog max-h-[calc(100vh-6rem)] w-[calc(100%-2.5rem)] max-w-sm overflow-y-auto rounded-xl border-0 bg-[var(--bg)] p-6 text-[var(--ink)] shadow-xl'
+            className='app-dialog max-h-[calc(100dvh-6rem)] w-[calc(100%-2.5rem)] max-w-sm overflow-y-auto rounded-xl border-0 bg-[var(--bg)] p-6 text-[var(--ink)] shadow-xl'
         >
-            <div className='mb-4 flex items-center justify-between'>
+            <div className='sticky top-0 z-10 -mx-1 mb-4 flex items-center justify-between bg-[var(--bg)] px-1 py-1'>
                 <h1 id={titleId} className='m-0 text-base font-semibold text-[var(--ink)]'>
                     Filters
                 </h1>

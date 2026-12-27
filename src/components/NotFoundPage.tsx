@@ -11,9 +11,9 @@ interface Action {
  * footer). Used by the 404 page and the inline company/job not-found states. */
 export function NotFoundPage({ code, title, message, actions }: { code?: string; title: string; message: string; actions: Action[] }) {
     return (
-        <div className='flex min-h-screen flex-col bg-[var(--bg)] text-[var(--ink)]'>
+        <div className='viewport-scroll flex min-h-dvh flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
             <PageHeader />
-            <main className='flex flex-1 items-center justify-center px-6 py-16'>
+            <main className='flex flex-1 items-center justify-center px-6 py-16 max-sm:px-4'>
                 <div className='w-full max-w-md text-center'>
                     <div className='mx-auto mb-6 grid size-16 place-items-center rounded-2xl border-2 border-dotted border-[var(--line-strong)] bg-[var(--paper-3)] text-[var(--ink-mute)]'>
                         <svg

@@ -58,7 +58,7 @@ export function SearchField({
         >
             <span
                 aria-hidden
-                className='pointer-events-none flex h-10 w-10 items-center justify-center text-[var(--ink-mute)] max-sm:h-8 max-sm:w-8'
+                className='pointer-events-none flex h-10 w-10 shrink-0 items-center justify-center text-[var(--ink-mute)]'
             >
                 <SearchIcon />
             </span>
@@ -75,7 +75,7 @@ export function SearchField({
                 spellCheck={false}
                 autoCorrect='off'
                 autoCapitalize='off'
-                className='h-10 min-w-0 flex-1 bg-transparent pr-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-mute)] focus:outline-none disabled:cursor-not-allowed max-sm:h-8 max-sm:text-[12px]'
+                className='h-10 min-w-0 flex-1 bg-transparent pr-3 text-sm text-[var(--ink)] placeholder:text-[var(--ink-mute)] focus:outline-none disabled:cursor-not-allowed'
             />
             {value && !disabled && (
                 <button

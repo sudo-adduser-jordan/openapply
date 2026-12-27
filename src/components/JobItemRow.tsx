@@ -94,7 +94,7 @@ export function JobItemRow({
                         {formattedDate}
                     </span>
                 )}
-                <div className='flex items-center gap-0.5 opacity-80 transition-opacity group-hover:opacity-100'>
+                <div className='flex items-center gap-0.5 opacity-100 transition-opacity sm:opacity-80 sm:group-hover:opacity-100'>
                     <AppliedJobButton atsId={job.ats_id} name={job.title} company={job.company} variant='icon' />
                     <SaveJobButton atsId={job.ats_id} name={job.title} company={job.company} variant='icon' />
                 </div>

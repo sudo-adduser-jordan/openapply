@@ -107,7 +107,7 @@ export function CollectionStatusBar() {
             className='-mx-6 -mb-3.5 mt-3 border-t-2 border-dotted border-[color:var(--line-strong)] px-6 py-2'
             aria-label='Collection status'
         >
-            <div className='grid grid-cols-[repeat(6,max-content)_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 text-[11px] text-[var(--ink-mute)]'>
+            <div className='grid grid-cols-1 items-center gap-x-2 gap-y-1.5 text-[11px] text-[var(--ink-mute)] sm:grid-cols-[repeat(6,max-content)_minmax(0,1fr)]'>
                 {items.map((item) => {
                     const current = item.progress
                     const total = current.total ?? 0
@@ -131,42 +131,50 @@ export function CollectionStatusBar() {
                             key={item.key}
                             role='group'
                             aria-label={`Collection ${item.label}`}
-                            className='col-span-full grid grid-cols-[subgrid] items-center gap-x-2'
+                            className='col-span-full flex flex-col gap-2 sm:col-span-full sm:grid sm:grid-cols-subgrid sm:items-center sm:gap-x-2'
                         >
-                            <span
-                                className='max-w-[10rem] min-w-0 truncate font-medium text-[var(--ink)]'
-                                title={item.label}
-                            >
-                                {item.label}
-                            </span>
-                            <span aria-hidden='true'>·</span>
-                            <button
-                                type='button'
-                                disabled={busy}
-                                onClick={() => togglePause(item)}
-                                aria-label={`${paused ? 'Resume' : 'Pause'} ${item.label}`}
-                                className='w-full min-w-[3.25rem] whitespace-nowrap rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50'
-                            >
-                                {paused ? 'Resume' : 'Pause'}
-                            </button>
-                            <button
-                                type='button'
-                                disabled={busy}
-                                onClick={() => cancelItem(item)}
-                                aria-label={`Cancel ${item.label}`}
-                                className='w-full min-w-[3.25rem] whitespace-nowrap rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50'
-                            >
-                                Cancel
-                            </button>
-                            <span aria-hidden='true'>·</span>
-                            <span className='whitespace-nowrap font-medium text-[var(--ink-soft)]'>
-                                {paused ? 'Collection paused' : 'Collecting jobs…'}
-                            </span>
-                            <span className='justify-self-end text-right tabular-nums'>
-                                {processed.toLocaleString()} / {total.toLocaleString()} companies ·{' '}
-                                {(current.jobs_persisted ?? 0).toLocaleString()} saved ·{' '}
-                                {(current.failures ?? 0).toLocaleString()} failures
-                            </span>
+                            <div className='flex min-w-0 items-center gap-2 sm:contents'>
+                                <span
+                                    className='min-w-0 flex-1 truncate font-medium text-[var(--ink)] sm:max-w-[10rem] sm:flex-none'
+                                    title={item.label}
+                                >
+                                    {item.label}
+                                </span>
+                                <span aria-hidden='true' className='hidden sm:inline'>
+                                    ·
+                                </span>
+                                <button
+                                    type='button'
+                                    disabled={busy}
+                                    onClick={() => togglePause(item)}
+                                    aria-label={`${paused ? 'Resume' : 'Pause'} ${item.label}`}
+                                    className='shrink-0 whitespace-nowrap rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50 sm:w-full sm:min-w-[3.25rem]'
+                                >
+                                    {paused ? 'Resume' : 'Pause'}
+                                </button>
+                                <button
+                                    type='button'
+                                    disabled={busy}
+                                    onClick={() => cancelItem(item)}
+                                    aria-label={`Cancel ${item.label}`}
+                                    className='shrink-0 whitespace-nowrap rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50 sm:w-full sm:min-w-[3.25rem]'
+                                >
+                                    Cancel
+                                </button>
+                            </div>
+                            <div className='flex flex-wrap items-center justify-between gap-x-2 sm:contents'>
+                                <span aria-hidden='true' className='hidden sm:inline'>
+                                    ·
+                                </span>
+                                <span className='whitespace-nowrap font-medium text-[var(--ink-soft)]'>
+                                    {paused ? 'Collection paused' : 'Collecting jobs…'}
+                                </span>
+                                <span className='text-right tabular-nums sm:justify-self-end'>
+                                    {processed.toLocaleString()} / {total.toLocaleString()} companies ·{' '}
+                                    {(current.jobs_persisted ?? 0).toLocaleString()} saved ·{' '}
+                                    {(current.failures ?? 0).toLocaleString()} failures
+                                </span>
+                            </div>
                             {error && (
                                 <p role='alert' className='col-span-full text-[10px] text-[var(--ink-mute)]'>
                                     {error}

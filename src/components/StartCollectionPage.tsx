@@ -70,9 +70,9 @@ export function StartCollectionPage() {
     }
 
     return (
-        <div className='flex min-h-screen flex-col bg-[var(--bg)] text-[var(--ink)]'>
+        <div className='viewport-scroll flex min-h-dvh flex-col overflow-y-auto bg-[var(--bg)] text-[var(--ink)]'>
             <PageHeader showCollectionProgress={false} />
-            <main className='flex flex-1 items-center justify-center px-6 py-16'>
+            <main className='flex flex-1 items-center justify-center px-6 py-16 max-sm:px-4'>
                 <div className='w-full max-w-md text-center'>
                     <h1 className='text-xl font-semibold text-[var(--ink)]'>No jobs yet</h1>
                     <p className='mt-2 text-sm text-[var(--ink-mute)]'>

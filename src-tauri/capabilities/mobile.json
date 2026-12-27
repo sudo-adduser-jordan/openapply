@@ -1,0 +1,8 @@
+{
+    "$schema": "../gen/schemas/mobile-schema.json",
+    "identifier": "mobile",
+    "description": "Mobile capability for the main OpenApply window",
+    "platforms": ["android"],
+    "windows": ["main"],
+    "permissions": ["core:default"]
+}

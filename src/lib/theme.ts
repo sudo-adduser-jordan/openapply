@@ -28,6 +28,10 @@ export function applyTheme(theme: Theme, preference: Theme | null = getStoredThe
     if (meta) {
         meta.setAttribute('content', preference ?? 'light dark')
     }
+    const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    if (themeColor) {
+        themeColor.setAttribute('content', theme === 'light' ? '#efebe3' : '#050506')
+    }
 }
 
 export function initializeTheme(): Theme {

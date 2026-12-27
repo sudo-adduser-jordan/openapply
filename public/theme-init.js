@@ -1,4 +1,4 @@
-(function () {
+;(function () {
     var stored = null
     try {
         stored = localStorage.getItem('theme')
@@ -23,4 +23,8 @@
         }
     }
     document.documentElement.setAttribute('data-theme', resolved)
+    var themeColor = document.querySelector('meta[name="theme-color"]')
+    if (themeColor) {
+        themeColor.setAttribute('content', resolved === 'light' ? '#efebe3' : '#050506')
+    }
 })()
