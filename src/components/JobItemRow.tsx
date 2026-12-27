@@ -61,11 +61,22 @@ export function JobItemRow({
                             <span className='opacity-40'>·</span>
                         </span>
                     )}
-                    <span className='flex min-w-0 items-center gap-1 text-[var(--ink-soft)]'>
-                        <MapPinIcon width={10} height={10} className='shrink-0' />
-                        <span className='truncate max-sm:hidden'>{job.location}</span>
-                        <span className='truncate sm:hidden'>{getCountry(job.location)}</span>
-                    </span>
+                    {job.location ? (
+                        <Link
+                            to={`/jobs?locations=${encodeURIComponent(job.location)}`}
+                            className='flex min-w-0 items-center gap-1 text-[var(--ink-soft)] no-underline transition-colors hover:text-[var(--violet-deep)]'
+                        >
+                            <MapPinIcon width={10} height={10} className='shrink-0' />
+                            <span className='truncate max-sm:hidden'>{job.location}</span>
+                            <span aria-hidden='true' className='truncate sm:hidden'>
+                                {getCountry(job.location)}
+                            </span>
+                        </Link>
+                    ) : (
+                        <span className='flex min-w-0 items-center gap-1 text-[var(--ink-soft)]'>
+                            <MapPinIcon width={10} height={10} className='shrink-0' />
+                        </span>
+                    )}
                 </div>
             </div>
 

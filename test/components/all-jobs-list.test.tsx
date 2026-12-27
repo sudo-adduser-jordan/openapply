@@ -63,4 +63,17 @@ describe('AllJobsList', () => {
         expect(screen.getByRole('button', { name: 'Remove 📍 United States filter' })).toBeInTheDocument()
         expect(locationChanges).toBe(2)
     })
+
+    it('links job locations to a location pill filter', () => {
+        render(
+            <MemoryRouter initialEntries={['/jobs?locations=Germany']}>
+                <AllJobsList jobs={jobs} now={Date.parse('2026-12-25T12:00:00Z')} />
+            </MemoryRouter>,
+        )
+
+        expect(screen.getByRole('link', { name: 'Germany' })).toHaveAttribute('href', '/jobs?locations=Germany')
+        expect(screen.getByRole('button', { name: 'Remove 📍 Germany filter' })).toBeInTheDocument()
+        expect(screen.getByText('Designer')).toBeInTheDocument()
+        expect(screen.queryByText('Engineer')).not.toBeInTheDocument()
+    })
 })
