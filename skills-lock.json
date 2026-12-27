@@ -56,6 +56,13 @@
       "source": "sudo-adduser-jordan/skills",
       "sourceType": "github"
     },
+    "tauri": {
+      "commit": "ec476b097e46d9cc9a41dd0409efb9e2376fa059",
+      "computedHash": "2644087ad938580bfcd837b35ce15ed8007e3d8826f8b3dc2e70bbdbd608e8b9",
+      "skillPath": "skills/tauri/SKILL.md",
+      "source": "full-stack-skills/tauri-skills",
+      "sourceType": "github"
+    },
     "tools": {
       "commit": "bf2987b5052835afe50deb01862e7010f0cef7de",
       "computedHash": "3b6e1a3e795e5887802e45ed1a0a3b89b63ca5e2764e6f982f83fe076ad44f94",
