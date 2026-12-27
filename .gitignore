@@ -30,3 +30,4 @@ src-tauri/gen/apple/*.xcodeproj/xcuserdata/
 logs/
 data/openats.db*
 data/parquet/
+src-tauri/data/openats.db
