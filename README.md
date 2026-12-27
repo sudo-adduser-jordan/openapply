@@ -43,6 +43,19 @@ npm run lint
 npm run typecheck
 ```
 
+### Desktop release
+
+Pushing a `v*` tag runs `.github/workflows/release.yml` on `windows-latest`, builds the NSIS installer with `--bundles nsis`, and attaches `OpenApply_<version>_x64-setup.exe` plus `SHA256SUMS.txt` to the GitHub Release. The workflow can also be run manually to produce a downloadable workflow artifact without publishing a release.
+
+Before tagging, keep the version in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` in sync:
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+On a Windows machine, build the same installer locally with `task build-windows`. The installer is unsigned, so Windows SmartScreen may warn on first run.
+
 ### Android
 
 Android requires JDK 17+, Android Studio/SDK, and the NDK. Set `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) before running:

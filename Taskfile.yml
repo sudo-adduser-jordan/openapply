@@ -56,6 +56,12 @@ tasks:
         cmds:
             - 'npm run tauri -- build{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}'
 
+    build-windows:
+        desc: Build the Windows NSIS installer
+        deps: [install]
+        cmds:
+            - 'npm run tauri -- build --bundles nsis{{if .CLI_ARGS}} {{.CLI_ARGS}}{{end}}'
+
     build-web:
         desc: Build the frontend assets
         deps: [install]
