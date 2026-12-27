@@ -41,10 +41,11 @@ describe('installExternalLinkHandler', () => {
         expect(mockedInvoke).not.toHaveBeenCalled()
     })
 
-    it('falls back to window.open when the command is unavailable', async () => {
+    it('does not navigate the webview when the command fails', async () => {
         uninstall = installExternalLinkHandler()
         mockedInvoke.mockRejectedValue(new Error('not in tauri'))
         const open = vi.spyOn(window, 'open').mockReturnValue(null)
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         document.body.innerHTML = '<a id="link" href="https://example.test/job">Job</a>'
 
         const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
@@ -52,7 +53,9 @@ describe('installExternalLinkHandler', () => {
         await Promise.resolve()
 
         expect(event.defaultPrevented).toBe(true)
-        expect(open).toHaveBeenCalledWith('https://example.test/job', '_blank', 'noopener,noreferrer')
+        expect(open).not.toHaveBeenCalled()
+        expect(error).toHaveBeenCalled()
         open.mockRestore()
+        error.mockRestore()
     })
 })

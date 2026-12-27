@@ -13,8 +13,8 @@ export async function openExternalUrl(url: string): Promise<void> {
     }
     try {
         await invoke('open_external', { url })
-    } catch {
-        window.open(url, '_blank', 'noopener,noreferrer')
+    } catch (error) {
+        console.error('Failed to open external link', error)
     }
 }
 

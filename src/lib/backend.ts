@@ -5,7 +5,6 @@ import type {
     OpenatsPipelineSummary,
     OpenatsProgress,
     OpenatsCollectionsSnapshot,
-    OpenatsStatus,
     OpenatsValidationSummary,
     OpenatsVerifySummary,
     SqliteTableRow,
@@ -44,38 +43,10 @@ export async function loadAts(): Promise<SqliteTableRow[]> {
     return invoke<SqliteTableRow[]>('load_ats')
 }
 
-export async function getOpenatsStatus(): Promise<OpenatsStatus> {
-    return invoke<OpenatsStatus>('openats_status')
-}
-
 export async function collectAll(
     options: { skip?: string[]; concurrent?: boolean; includeDescriptions?: boolean } = {},
 ): Promise<OpenatsPipelineSummary> {
     return invoke<OpenatsPipelineSummary>('openats_collect_all', options)
-}
-
-export async function collectCompany(
-    companies: string[],
-    options: { concurrent?: boolean; includeDescriptions?: boolean } = {},
-): Promise<OpenatsPipelineSummary> {
-    return invoke<OpenatsPipelineSummary>('openats_collect_company', { companies, ...options })
-}
-
-export async function collectAts(
-    ats: string[],
-    options: { skip?: string[]; concurrent?: boolean; includeDescriptions?: boolean } = {},
-): Promise<OpenatsPipelineSummary> {
-    return invoke<OpenatsPipelineSummary>('openats_collect_ats', { ats, ...options })
-}
-
-export async function collectWatchlist(
-    watchlist: string | null,
-    options: { skipAts?: string[]; concurrent?: boolean; includeDescriptions?: boolean } = {},
-): Promise<OpenatsPipelineSummary> {
-    return invoke<OpenatsPipelineSummary>('openats_collect_watchlist', {
-        watchlist,
-        ...options,
-    })
 }
 
 export async function getOpenatsProgress(): Promise<OpenatsProgress | null> {
@@ -106,8 +77,8 @@ export async function getOpenatsCollections(): Promise<OpenatsCollectionsSnapsho
     return invoke<OpenatsCollectionsSnapshot>('openats_collections')
 }
 
-export async function cancelOpenatsCollection(): Promise<boolean> {
-    return invoke<boolean>('openats_cancel')
+export async function cancelOpenatsCollection(jobId?: number): Promise<boolean> {
+    return invoke<boolean>('openats_cancel', { jobId: jobId ?? null })
 }
 
 export async function verifyDiscoverySources(offline = false, verbose = false): Promise<OpenatsVerifySummary> {
@@ -118,18 +89,6 @@ export async function validateJobs(workers = 16, dryRun = false): Promise<Openat
     return invoke<OpenatsValidationSummary>('openats_validate_jobs', { workers, dryRun })
 }
 
-export async function validateCompanies(workers = 16, dryRun = false): Promise<OpenatsValidationSummary> {
-    return invoke<OpenatsValidationSummary>('openats_validate_companies', { workers, dryRun })
-}
-
 export async function dumpOpenats(kind: string, args: string[] = []): Promise<OpenatsDumpSummary> {
     return invoke<OpenatsDumpSummary>('openats_dump', { kind, args })
-}
-
-export async function loadOpenatsDatabase(): Promise<{ companies: number; watchlists: number; ats: number }> {
-    return invoke<{ companies: number; watchlists: number; ats: number }>('openats_load_database')
-}
-
-export async function getOpenatsWatchlistTitles(): Promise<string[]> {
-    return invoke<string[]>('openats_watchlist_titles')
 }

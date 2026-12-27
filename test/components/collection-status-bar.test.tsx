@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { CollectionStatusBar } from '@/components/CollectionStatusBar'
 import {
+    cancelOpenatsCollection,
     getOpenatsCollections,
     pauseOpenatsCollection,
     resumeOpenatsCollection,
@@ -33,6 +34,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 }))
 
 vi.mock('@/lib/backend', () => ({
+    cancelOpenatsCollection: vi.fn(),
     getOpenatsCollections: vi.fn(),
     getOpenatsProgress: vi.fn().mockResolvedValue(null),
     pauseOpenatsCollection: vi.fn(),
@@ -149,6 +151,12 @@ describe('CollectionStatusBar', () => {
             })
         })
         expect(await within(watchlistGroup).findByText(/3 \/ 4 companies/)).toBeInTheDocument()
+
+        vi.mocked(cancelOpenatsCollection).mockResolvedValue(true)
+        fireEvent.click(within(watchlistGroup).getByRole('button', { name: 'Cancel Watchlist: 1000' }))
+        await waitFor(() => {
+            expect(cancelOpenatsCollection).toHaveBeenCalledWith(2)
+        })
     })
 
     it('shows a fallback row for progress events before the collections snapshot loads', async () => {

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useOpenatsCollections } from '@/hooks/useOpenatsCollections'
 import { useOpenatsProgress } from '@/hooks/useOpenatsProgress'
-import { pauseOpenatsCollection, resumeOpenatsCollection } from '@/lib/backend'
+import { cancelOpenatsCollection, pauseOpenatsCollection, resumeOpenatsCollection } from '@/lib/backend'
 import type { OpenatsProgress } from '@/types'
 
 interface StatusItem {
@@ -78,12 +78,36 @@ export function CollectionStatusBar() {
         }
     }
 
+    async function cancelItem(item: StatusItem) {
+        const key = item.key
+        setControlBusy((previous) => ({ ...previous, [key]: true }))
+        setErrors((previous) => {
+            const next = { ...previous }
+            delete next[key]
+            return next
+        })
+        try {
+            const cancelled = await cancelOpenatsCollection(item.id)
+            if (!cancelled) {
+                setErrors((previous) => ({ ...previous, [key]: 'No collection is running.' }))
+            }
+        } catch (error) {
+            setErrors((previous) => ({ ...previous, [key]: errorMessage(error) }))
+        } finally {
+            setControlBusy((previous) => {
+                const next = { ...previous }
+                delete next[key]
+                return next
+            })
+        }
+    }
+
     return (
         <div
             className='-mx-6 -mb-3.5 mt-3 border-t-2 border-dotted border-[color:var(--line-strong)] px-6 py-2'
             aria-label='Collection status'
         >
-            <div className='grid grid-cols-[repeat(5,max-content)_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 text-[11px] text-[var(--ink-mute)]'>
+            <div className='grid grid-cols-[repeat(6,max-content)_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5 text-[11px] text-[var(--ink-mute)]'>
                 {items.map((item) => {
                     const current = item.progress
                     const total = current.total ?? 0
@@ -124,6 +148,15 @@ export function CollectionStatusBar() {
                                 className='w-full min-w-[3.25rem] whitespace-nowrap rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50'
                             >
                                 {paused ? 'Resume' : 'Pause'}
+                            </button>
+                            <button
+                                type='button'
+                                disabled={busy}
+                                onClick={() => cancelItem(item)}
+                                aria-label={`Cancel ${item.label}`}
+                                className='w-full min-w-[3.25rem] whitespace-nowrap rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50'
+                            >
+                                Cancel
                             </button>
                             <span aria-hidden='true'>·</span>
                             <span className='whitespace-nowrap font-medium text-[var(--ink-soft)]'>

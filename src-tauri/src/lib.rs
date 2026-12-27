@@ -1,7 +1,11 @@
 use std::collections::{BTreeMap, HashMap};
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
+use std::time::Duration;
 
+use futures_util::FutureExt;
 use openapply_core::models::{JobMarker, WatchlistCategory, WatchlistCompany};
 use openats_core::database::Database;
 use openats_core::error::AppError;
@@ -9,13 +13,12 @@ use openats_core::http::HttpClient;
 use openats_core::models::Job;
 use openats_core::operations;
 use openats_core::pipeline::{PauseControl, PipelineProgress, PipelineSummary};
-use openats_core::validate::{
-    get_ats_status, validate_company_urls, validate_job_urls, AtsStatusSummary, ValidationSummary,
-};
+use openats_core::validate::{validate_job_urls, ValidationSummary};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{oneshot, Mutex};
+use tokio::time::{sleep, Instant};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone)]
@@ -50,6 +53,7 @@ struct ActiveCollection {
     kind: String,
     targets: Vec<String>,
     label: String,
+    request: CollectionRequest,
     cancel: CancellationToken,
     pause: PauseControl,
     progress: Arc<StdMutex<PipelineProgress>>,
@@ -99,6 +103,8 @@ struct CollectionsState {
 
 struct OpenatsState {
     collections: Arc<Mutex<CollectionsState>>,
+    mutation_active: Arc<AtomicBool>,
+    shutting_down: Arc<AtomicBool>,
 }
 
 impl Default for OpenatsState {
@@ -111,8 +117,39 @@ impl Default for OpenatsState {
                 waiters: HashMap::new(),
                 last_finished: None,
             })),
+            mutation_active: Arc::new(AtomicBool::new(false)),
+            shutting_down: Arc::new(AtomicBool::new(false)),
         }
     }
+}
+
+struct MutationGuard {
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for MutationGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
+async fn begin_mutation(state: &OpenatsState) -> Result<MutationGuard, String> {
+    if state
+        .mutation_active
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return Err("A database operation is already running".to_string());
+    }
+    let guard = MutationGuard {
+        flag: state.mutation_active.clone(),
+    };
+    let collections = state.collections.lock().await;
+    if !collections.active.is_empty() {
+        return Err("Wait for active collections to finish or cancel them first".to_string());
+    }
+    drop(collections);
+    Ok(guard)
 }
 
 fn data_root(app: &AppHandle) -> Result<PathBuf, String> {
@@ -148,9 +185,13 @@ fn seed_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-async fn seed_openats(app: &AppHandle, force: bool) -> Result<(usize, usize, usize), String> {
-    let _guard = seed_lock().lock().await;
-    let db = openats_db(app)?;
+async fn open_database(app: AppHandle) -> Result<Database, String> {
+    tauri::async_runtime::spawn_blocking(move || openats_db(&app))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn seed_openats_blocking(db: &Database, force: bool) -> Result<(usize, usize, usize), String> {
     if !force
         && db
             .get_meta("seed_version")
@@ -180,6 +221,14 @@ async fn seed_openats(app: &AppHandle, force: bool) -> Result<(usize, usize, usi
     let watchlists = db.watchlist_count().map_err(|error| error.to_string())?;
     let ats = db.ats_count().map_err(|error| error.to_string())?;
     Ok((companies, watchlists, ats))
+}
+
+async fn seed_openats(app: &AppHandle, force: bool) -> Result<(usize, usize, usize), String> {
+    let _guard = seed_lock().lock().await;
+    let db = open_database(app.clone()).await?;
+    tauri::async_runtime::spawn_blocking(move || seed_openats_blocking(&db, force))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 async fn ensure_seeded(app: &AppHandle) -> Result<(), String> {
@@ -220,84 +269,74 @@ fn job_to_marker(job: Job) -> JobMarker {
 #[tauri::command]
 async fn load_jobs(app: AppHandle) -> Result<Vec<JobMarker>, String> {
     ensure_seeded(&app).await?;
-    let db = openats_db(&app)?;
-    let jobs = db.read_job_summaries().map_err(|error| error.to_string())?;
-    Ok(jobs.into_iter().map(job_to_marker).collect())
+    let db = open_database(app).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let jobs = db.read_job_summaries().map_err(|error| error.to_string())?;
+        Ok::<Vec<JobMarker>, String>(jobs.into_iter().map(job_to_marker).collect())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 async fn load_watchlists(app: AppHandle) -> Result<Vec<WatchlistCategory>, String> {
     ensure_seeded(&app).await?;
-    let db = openats_db(&app)?;
-    let rows = db
-        .read_watchlists(None)
-        .map_err(|error| error.to_string())?;
-    let mut by_source: BTreeMap<String, Vec<WatchlistCompany>> = BTreeMap::new();
-    for row in rows {
-        let source = row.get("watchlist").cloned().unwrap_or_default();
-        by_source.entry(source).or_default().push(WatchlistCompany {
-            name: row.get("company_name").cloned().unwrap_or_default(),
-            slug: row.get("company_slug").cloned().unwrap_or_default(),
-            ats: row.get("ats").cloned().unwrap_or_default(),
-        });
-    }
-    let categories = by_source
-        .into_iter()
-        .filter(|(_, companies)| !companies.is_empty())
-        .map(|(id, companies)| {
-            let total_jobs = companies.len();
-            WatchlistCategory {
-                description: format!("{id} companies"),
-                source: format!("watchlists/{id}.parquet"),
-                name: id.clone(),
-                id,
-                companies,
-                total_jobs,
-            }
-        })
-        .collect();
-    Ok(categories)
+    let db = open_database(app).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let rows = db
+            .read_watchlists(None)
+            .map_err(|error| error.to_string())?;
+        let mut by_source: BTreeMap<String, Vec<WatchlistCompany>> = BTreeMap::new();
+        for row in rows {
+            let source = row.get("watchlist").cloned().unwrap_or_default();
+            by_source.entry(source).or_default().push(WatchlistCompany {
+                name: row.get("company_name").cloned().unwrap_or_default(),
+                slug: row.get("company_slug").cloned().unwrap_or_default(),
+                ats: row.get("ats").cloned().unwrap_or_default(),
+            });
+        }
+        let categories = by_source
+            .into_iter()
+            .filter(|(_, companies)| !companies.is_empty())
+            .map(|(id, companies)| {
+                let total_jobs = companies.len();
+                WatchlistCategory {
+                    description: format!("{id} companies"),
+                    source: format!("watchlists/{id}.parquet"),
+                    name: id.clone(),
+                    id,
+                    companies,
+                    total_jobs,
+                }
+            })
+            .collect();
+        Ok::<Vec<WatchlistCategory>, String>(categories)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 async fn load_companies(app: AppHandle) -> Result<Vec<HashMap<String, Option<String>>>, String> {
     ensure_seeded(&app).await?;
-    let db = openats_db(&app)?;
-    db.read_tables("companies")
-        .map_err(|error| error.to_string())
+    let db = open_database(app).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        db.read_tables("companies")
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
 async fn load_ats(app: AppHandle) -> Result<Vec<HashMap<String, Option<String>>>, String> {
     ensure_seeded(&app).await?;
-    let db = openats_db(&app)?;
-    db.read_tables("ats").map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-async fn openats_status(app: AppHandle) -> Result<serde_json::Value, String> {
-    ensure_seeded(&app).await?;
-    let db = openats_db(&app)?;
-    let parquet = parquet_dir(&app)?;
-    let preview = operations::status_preview(&db, &parquet).map_err(|e| e.to_string())?;
-    let status = get_ats_status(&[]);
-    Ok(serde_json::json!({
-        "preview": preview,
-        "ats": status,
-    }))
-}
-
-#[tauri::command]
-fn openats_list_ats() -> AtsStatusSummary {
-    get_ats_status(&[])
-}
-
-#[tauri::command]
-fn openats_discoverers() -> Vec<String> {
-    openats_core::discovery::registered_discoverers()
-        .into_iter()
-        .map(|ats| ats.as_str().to_string())
-        .collect()
+    let db = open_database(app).await?;
+    tauri::async_runtime::spawn_blocking(move || {
+        db.read_tables("ats").map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn emit_progress(app: &AppHandle, progress: PipelineProgress) {
@@ -350,6 +389,40 @@ fn normalize_collection_values(values: &[String]) -> Vec<String> {
     cleaned.sort_by_key(|value| value.to_ascii_lowercase());
     cleaned.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     cleaned
+}
+
+fn lists_overlap(left: &[String], right: &[String]) -> bool {
+    left.iter().any(|left_value| {
+        right
+            .iter()
+            .any(|right_value| left_value.eq_ignore_ascii_case(right_value))
+    })
+}
+
+fn requests_overlap(left: &CollectionRequest, right: &CollectionRequest) -> bool {
+    use CollectionRequest::*;
+    match (left, right) {
+        (All { .. }, _) | (_, All { .. }) => true,
+        (Company { companies: left }, Company { companies: right }) => lists_overlap(left, right),
+        (Ats { ats: left, .. }, Ats { ats: right, .. }) => lists_overlap(left, right),
+        (
+            Watchlist {
+                watchlist: left, ..
+            },
+            Watchlist {
+                watchlist: right, ..
+            },
+        ) => match (left, right) {
+            (Some(left), Some(right)) => left.eq_ignore_ascii_case(right),
+            _ => true,
+        },
+        (Watchlist { .. }, Company { .. })
+        | (Company { .. }, Watchlist { .. })
+        | (Watchlist { .. }, Ats { .. })
+        | (Ats { .. }, Watchlist { .. })
+        | (Company { .. }, Ats { .. })
+        | (Ats { .. }, Company { .. }) => true,
+    }
 }
 
 fn build_collection_spec(
@@ -458,14 +531,27 @@ async fn start_collection(
         (None, None)
     };
     let (snapshot, job, cancel, pause, progress) = {
-        let mut state = state.collections.lock().await;
-        if state.active.iter().any(|active| active.key == key) {
-            return Err("This collection is already running".to_string());
+        let mut collections = state.collections.lock().await;
+        if state.mutation_active.load(Ordering::Acquire) {
+            return Err("A database maintenance operation is in progress".to_string());
         }
-        let id = state.next_id;
-        state.next_id += 1;
+        if let Some(active) = collections
+            .active
+            .iter()
+            .find(|active| active.key == key || requests_overlap(&active.request, &request))
+        {
+            if active.key == key {
+                return Err("This collection is already running".to_string());
+            }
+            return Err(format!(
+                "This collection overlaps with the running job: {}",
+                active.label
+            ));
+        }
+        let id = collections.next_id;
+        collections.next_id += 1;
         if let Some(sender) = sender {
-            state.waiters.insert(id, sender);
+            collections.waiters.insert(id, sender);
         }
         let cancel = CancellationToken::new();
         let pause = PauseControl::new();
@@ -474,18 +560,19 @@ async fn start_collection(
             paused: false,
             ..PipelineProgress::default()
         }));
-        state.active.push(ActiveCollection {
+        collections.active.push(ActiveCollection {
             id,
             key: key.clone(),
             kind: kind.clone(),
             targets: targets.clone(),
             label: label.clone(),
+            request: request.clone(),
             cancel: cancel.clone(),
             pause: pause.clone(),
             progress: progress.clone(),
         });
-        state.revision += 1;
-        let snapshot = collections_snapshot(&state);
+        collections.revision += 1;
+        let snapshot = collections_snapshot(&collections);
         let job = CollectionJobSpec {
             id,
             request,
@@ -498,7 +585,16 @@ async fn start_collection(
     let app_handle = app.clone();
     let collections = state.collections.clone();
     tauri::async_runtime::spawn(async move {
-        let result = execute_collection_job(&app_handle, &job, cancel, pause, progress).await;
+        let result = AssertUnwindSafe(execute_collection_job(
+            &app_handle,
+            &job,
+            cancel,
+            pause,
+            progress,
+        ))
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|_| Err("Collection job panicked".to_string()));
         finish_collection(&app_handle, collections, job.id, result).await;
     });
     Ok((snapshot, receiver))
@@ -511,7 +607,7 @@ async fn execute_collection_job(
     pause: PauseControl,
     progress_state: Arc<StdMutex<PipelineProgress>>,
 ) -> Result<PipelineSummary, String> {
-    let db = openats_db(app)?;
+    let db = open_database(app.clone()).await?;
     let parquet = parquet_dir(app)?;
     let app_handle = app.clone();
     let job_id = job.id;
@@ -681,68 +777,6 @@ async fn openats_collect_all(
 }
 
 #[tauri::command]
-async fn openats_collect_company(
-    app: AppHandle,
-    state: State<'_, OpenatsState>,
-    companies: Vec<String>,
-    concurrent: Option<bool>,
-    include_descriptions: Option<bool>,
-) -> Result<PipelineSummary, String> {
-    start_and_wait(
-        &app,
-        state.inner(),
-        "company",
-        companies,
-        Vec::new(),
-        concurrent.unwrap_or(false),
-        include_descriptions.unwrap_or(true),
-    )
-    .await
-}
-
-#[tauri::command]
-async fn openats_collect_ats(
-    app: AppHandle,
-    state: State<'_, OpenatsState>,
-    ats: Vec<String>,
-    skip: Option<Vec<String>>,
-    concurrent: Option<bool>,
-    include_descriptions: Option<bool>,
-) -> Result<PipelineSummary, String> {
-    start_and_wait(
-        &app,
-        state.inner(),
-        "ats",
-        ats,
-        skip.unwrap_or_default(),
-        concurrent.unwrap_or(false),
-        include_descriptions.unwrap_or(true),
-    )
-    .await
-}
-
-#[tauri::command]
-async fn openats_collect_watchlist(
-    app: AppHandle,
-    state: State<'_, OpenatsState>,
-    watchlist: Option<String>,
-    skip_ats: Option<Vec<String>>,
-    concurrent: Option<bool>,
-    include_descriptions: Option<bool>,
-) -> Result<PipelineSummary, String> {
-    start_and_wait(
-        &app,
-        state.inner(),
-        "watchlist",
-        watchlist.into_iter().collect(),
-        skip_ats.unwrap_or_default(),
-        concurrent.unwrap_or(false),
-        include_descriptions.unwrap_or(true),
-    )
-    .await
-}
-
-#[tauri::command]
 async fn openats_start_collection(
     app: AppHandle,
     state: State<'_, OpenatsState>,
@@ -841,16 +875,25 @@ async fn openats_resume(
     set_collections_paused(app, state.inner(), job_id, false).await
 }
 
-#[tauri::command]
-async fn openats_cancel(state: State<'_, OpenatsState>) -> Result<bool, String> {
-    let guard = state.collections.lock().await;
-    if guard.active.is_empty() {
-        return Ok(false);
-    }
-    for active in &guard.active {
+async fn cancel_collections(state: &OpenatsState, job_id: Option<u64>) -> bool {
+    let collections = state.collections.lock().await;
+    let mut cancelled = false;
+    for active in &collections.active {
+        if job_id.is_some_and(|id| active.id != id) {
+            continue;
+        }
         active.cancel.cancel();
+        cancelled = true;
     }
-    Ok(true)
+    cancelled
+}
+
+#[tauri::command]
+async fn openats_cancel(
+    state: State<'_, OpenatsState>,
+    job_id: Option<u64>,
+) -> Result<bool, String> {
+    Ok(cancel_collections(state.inner(), job_id).await)
 }
 
 #[tauri::command]
@@ -864,32 +907,19 @@ async fn openats_discover_verify(
 #[tauri::command]
 async fn openats_validate_jobs(
     app: AppHandle,
+    state: State<'_, OpenatsState>,
     workers: Option<usize>,
     dry_run: Option<bool>,
 ) -> Result<ValidationSummary, String> {
-    let db = openats_db(&app)?;
-    let client = HttpClient::new().map_err(|error| error.to_string())?;
+    let _guard = begin_mutation(state.inner()).await?;
+    let db = open_database(app).await?;
+    let client = tauri::async_runtime::spawn_blocking(HttpClient::new)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
     validate_job_urls(
         &db,
-        workers.unwrap_or(16).max(1),
-        dry_run.unwrap_or(false),
-        &client,
-    )
-    .await
-    .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-async fn openats_validate_companies(
-    app: AppHandle,
-    workers: Option<usize>,
-    dry_run: Option<bool>,
-) -> Result<ValidationSummary, String> {
-    let db = openats_db(&app)?;
-    let client = HttpClient::new().map_err(|error| error.to_string())?;
-    validate_company_urls(
-        &db,
-        workers.unwrap_or(16).max(1),
+        workers.unwrap_or(16).clamp(1, 64),
         dry_run.unwrap_or(false),
         &client,
     )
@@ -900,10 +930,12 @@ async fn openats_validate_companies(
 #[tauri::command]
 async fn openats_dump(
     app: AppHandle,
+    state: State<'_, OpenatsState>,
     kind: String,
     args: Option<Vec<String>>,
 ) -> Result<operations::DumpSummary, String> {
-    let db = openats_db(&app)?;
+    let _guard = begin_mutation(state.inner()).await?;
+    let db = open_database(app.clone()).await?;
     let parquet = parquet_dir(&app)?;
     let args = args.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
@@ -941,30 +973,6 @@ async fn openats_dump(
 }
 
 #[tauri::command]
-async fn openats_load_database(app: AppHandle) -> Result<serde_json::Value, String> {
-    let (companies, watchlists, ats) = seed_openats(&app, true).await?;
-    Ok(serde_json::json!({
-        "companies": companies,
-        "watchlists": watchlists,
-        "ats": ats,
-    }))
-}
-
-#[tauri::command]
-async fn openats_watchlist_titles(app: AppHandle) -> Result<Vec<String>, String> {
-    ensure_seeded(&app).await?;
-    let db = openats_db(&app)?;
-    db.read_watchlist_sources()
-        .map_err(|error| error.to_string())
-}
-
-#[tauri::command]
-async fn openats_remove_unwatched(app: AppHandle, dry_run: Option<bool>) -> Result<usize, String> {
-    let db = openats_db(&app)?;
-    operations::remove_unwatched(&db, dry_run.unwrap_or(false)).map_err(|error| error.to_string())
-}
-
-#[tauri::command]
 fn open_external(app: AppHandle, url: String) -> Result<(), String> {
     let parsed = url::Url::parse(&url).map_err(|error| format!("invalid URL: {error}"))?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -975,10 +983,23 @@ fn open_external(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
+fn wait_for_active_collections(state: &OpenatsState) -> bool {
+    match state.collections.try_lock() {
+        Ok(collections) => !collections.active.is_empty(),
+        Err(_) => true,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(OpenatsState::default())
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
@@ -989,13 +1010,7 @@ pub fn run() {
             load_watchlists,
             load_companies,
             load_ats,
-            openats_status,
-            openats_list_ats,
-            openats_discoverers,
             openats_collect_all,
-            openats_collect_company,
-            openats_collect_ats,
-            openats_collect_watchlist,
             openats_start_collection,
             openats_collections,
             openats_progress,
@@ -1004,13 +1019,46 @@ pub fn run() {
             openats_cancel,
             openats_discover_verify,
             openats_validate_jobs,
-            openats_validate_companies,
             openats_dump,
-            openats_load_database,
-            openats_watchlist_titles,
-            openats_remove_unwatched,
             open_external
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running OpenApply");
+        .build(tauri::generate_context!())
+        .expect("error while building OpenApply");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::ExitRequested { api, code, .. } = event {
+            if code.is_some() {
+                return;
+            }
+            let state = app_handle.state::<OpenatsState>();
+            if state.shutting_down.swap(true, Ordering::AcqRel) {
+                api.prevent_exit();
+                return;
+            }
+            if !wait_for_active_collections(&state) {
+                return;
+            }
+            api.prevent_exit();
+            let app_handle = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                {
+                    let state = app_handle.state::<OpenatsState>();
+                    cancel_collections(&state, None).await;
+                }
+                let deadline = Instant::now() + Duration::from_secs(10);
+                loop {
+                    let active = {
+                        let state = app_handle.state::<OpenatsState>();
+                        let collections = state.collections.lock().await;
+                        !collections.active.is_empty()
+                    };
+                    if !active || Instant::now() >= deadline {
+                        break;
+                    }
+                    sleep(Duration::from_millis(50)).await;
+                }
+                app_handle.exit(0);
+            });
+        }
+    });
 }

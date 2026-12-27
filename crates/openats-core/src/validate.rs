@@ -84,13 +84,24 @@ fn delete_company_rows(db: &Database, rowids: &[i64]) -> Result<()> {
     Ok(())
 }
 
+async fn blocking_db_task<T, F>(task: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|error| AppError::Other(format!("database task failed: {error}")))?
+}
+
 pub async fn validate_job_urls(
     db: &Database,
     max_workers: usize,
     dry_run: bool,
     client: &crate::http::HttpClient,
 ) -> Result<ValidationSummary> {
-    let rows = load_job_validation_rows(db)?;
+    let db_for_load = db.clone();
+    let rows = blocking_db_task(move || load_job_validation_rows(&db_for_load)).await?;
     let total = rows.len();
     let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(max_workers.max(1)));
     let mut tasks = Vec::new();
@@ -139,7 +150,8 @@ pub async fn validate_job_urls(
         }
     }
     if !failed_ids.is_empty() && !dry_run {
-        db.delete_jobs(&failed_ids)?;
+        let db_for_delete = db.clone();
+        blocking_db_task(move || db_for_delete.delete_jobs(&failed_ids)).await?;
     }
     Ok(ValidationSummary {
         passed,
@@ -156,7 +168,8 @@ pub async fn validate_company_urls(
     dry_run: bool,
     client: &crate::http::HttpClient,
 ) -> Result<ValidationSummary> {
-    let rows = load_company_validation_rows(db)?;
+    let db_for_load = db.clone();
+    let rows = blocking_db_task(move || load_company_validation_rows(&db_for_load)).await?;
     let total = rows.len();
     let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(max_workers.max(1)));
     let mut tasks = Vec::new();
@@ -205,7 +218,8 @@ pub async fn validate_company_urls(
         }
     }
     if !failed_ids.is_empty() && !dry_run {
-        delete_company_rows(db, &failed_ids)?;
+        let db_for_delete = db.clone();
+        blocking_db_task(move || delete_company_rows(&db_for_delete, &failed_ids)).await?;
     }
     Ok(ValidationSummary {
         passed,
