@@ -312,8 +312,44 @@ fn parse_hit(hit: &Value, company_slug: &str, language: &str) -> Job {
         .map(str::to_string);
 
     let mut job = Job::new(url, title, company, AtsType::Welcometothejungle, ats_id);
+    let geoloc = hit
+        .get("_geoloc")
+        .and_then(|value| {
+            value
+                .as_array()
+                .and_then(|items| items.first())
+                .or(Some(value))
+        })
+        .and_then(Value::as_object);
+    let lat = geoloc
+        .and_then(|value| value.get("lat"))
+        .and_then(number_value);
+    let lon = geoloc
+        .and_then(|value| value.get("lng"))
+        .and_then(number_value);
+    let workplace_type = hit.get("remote").and_then(Value::as_str).map(|value| {
+        match value.trim().to_lowercase().as_str() {
+            "full" | "fulltime" | "full_remote" => "remote".to_string(),
+            "partial" | "punctual" | "occasional" | "punctually" => "hybrid".to_string(),
+            "no" | "none" => "on-site".to_string(),
+            other => other.to_string(),
+        }
+    });
+    let experience = hit
+        .get("experience_level_minimum")
+        .and_then(|value| match value {
+            Value::Number(number) => Some(number.to_string()),
+            Value::String(text) => Some(text.trim().to_string()),
+            _ => None,
+        });
+    let commitment = hit
+        .get("contract_type")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     job.location = location;
     job.language = Some(language.to_string());
+    job.lat = lat;
+    job.lon = lon;
     job.is_remote = remote_to_bool(hit.get("remote"));
     job.salary_currency = currency.map(str::to_string);
     job.salary_period = Some(salary_period.to_string());
@@ -323,6 +359,9 @@ fn parse_hit(hit: &Value, company_slug: &str, language: &str) -> Job {
     job.employment_type = employment_type;
     job.department = department;
     job.requisition_id = requisition_id;
+    job.workplace_type = workplace_type;
+    job.experience = experience;
+    job.commitment = commitment;
     job.description = compose_description(hit);
     job.posted_at = parse_iso_wttj(hit.get("published_at"));
     if !raw.is_empty() {
@@ -351,6 +390,14 @@ fn slug_object_id(hit: &Value) -> String {
         None => String::new(),
         Some(Value::Null) => "None".to_string(),
         Some(value) => value_to_string(Some(value)).unwrap_or_else(|| "None".to_string()),
+    }
+}
+
+fn number_value(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
     }
 }
 

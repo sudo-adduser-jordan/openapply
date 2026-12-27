@@ -396,10 +396,43 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
     } else {
         ctx.company.name.clone()
     };
+    let apply_url = item
+        .get("application_url")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty() && *value != url)
+        .map(str::to_string);
+    let workplace = item
+        .get("workplace")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let workplace_type = match workplace.as_deref() {
+        Some("remote") | Some("hybrid") | Some("on-site") | Some("onsite") => workplace.clone(),
+        _ => None,
+    };
+    let locations: Vec<String> = item
+        .get("locations")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_object)
+                .filter_map(|place| {
+                    let parts = [place.get("city"), place.get("region"), place.get("country")];
+                    join_parts(&parts)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     let mut job = Job::new(url, title, company, AtsType::Workable, Some(ats_id));
     job.location = location;
+    if !locations.is_empty() {
+        job.locations = Some(locations);
+    }
     job.country_iso = country_iso;
     job.language = language;
+    job.apply_url = apply_url;
+    job.workplace_type = workplace_type;
+    job.commitment = commitment.map(str::to_string);
     if ctx.include_descriptions {
         job.description = posting_body(item);
     }

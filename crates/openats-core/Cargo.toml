@@ -18,7 +18,7 @@ parquet = "60.2"
 quick-xml = "0.42"
 rand = "0.8"
 regex = "1"
-reqwest = { version = "0.13", features = ["json", "stream", "query", "form"] }
+reqwest = { version = "0.13", features = ["json", "stream", "query", "form", "cookies"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 scraper = "0.25"
 serde = { version = "1", features = ["derive"] }

@@ -17,6 +17,8 @@ const LISTING_URL: &str = "https://www.google.com/about/careers/applications/job
 const APPLICATIONS_BASE: &str = "https://www.google.com/about/careers/applications/";
 const MAX_PAGES: usize = 500;
 const DETAIL_CONCURRENCY: usize = 8;
+const PAGES_WITHOUT_NEW: usize = 3;
+const MIN_COMPLETE: f64 = 0.95;
 const SECTION_HEADINGS: &[&str] = &[
     "About the job",
     "Minimum qualifications",
@@ -40,6 +42,11 @@ fn chip_re() -> &'static Regex {
         )
         .unwrap()
     })
+}
+
+fn total_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"(?i)([\d,]+)\s+jobs? matched"#).unwrap())
 }
 
 fn meta_desc_re() -> &'static Regex {
@@ -94,6 +101,12 @@ async fn fetch_page(ctx: &CollectorContext, page: usize) -> Result<String> {
         ))),
         Err(err) => Err(err),
     }
+}
+
+fn announced_total(html: &str) -> Option<usize> {
+    let captures = total_re().captures(html)?;
+    let digits = captures[1].replace(',', "");
+    digits.parse::<usize>().ok()
 }
 
 fn extract_id(full_url: &str) -> String {
@@ -311,7 +324,10 @@ fn apply_detail_to_job(job: &mut Job, html: &str) {
             .map(|location| location.is_empty())
             .unwrap_or(true);
         if icon == "place" && location_empty {
-            job.location = Some(value);
+            job.location = Some(value.clone());
+        }
+        if icon == "corporate_fare" && job.team.is_none() {
+            job.team = Some(value);
         }
     }
 }
@@ -350,25 +366,54 @@ impl Collector for GoogleCollector {
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
         let mut seen: HashSet<String> = HashSet::new();
         let mut all_jobs: Vec<Job> = Vec::new();
+        let mut total: Option<usize> = None;
+        let mut without_new = 0usize;
         for page_num in 1..=MAX_PAGES {
-            let html_text = fetch_page(ctx, page_num).await?;
-            let page_jobs = parse_page(&html_text);
-            let new_jobs: Vec<Job> = page_jobs
+            let mut html_text = fetch_page(ctx, page_num).await?;
+            if page_num == 1 {
+                total = announced_total(&html_text);
+            }
+            let mut new_jobs: Vec<Job> = parse_page(&html_text)
                 .into_iter()
                 .filter(|job| match &job.ats_id {
                     Some(id) => !seen.contains(id),
                     None => true,
                 })
                 .collect();
-            if new_jobs.is_empty() {
-                break;
+            let short = total.is_some_and(|count| all_jobs.len() < count);
+            if new_jobs.is_empty() && short {
+                html_text = fetch_page(ctx, page_num).await?;
+                new_jobs = parse_page(&html_text)
+                    .into_iter()
+                    .filter(|job| match &job.ats_id {
+                        Some(id) => !seen.contains(id),
+                        None => true,
+                    })
+                    .collect();
             }
+            if new_jobs.is_empty() {
+                without_new += 1;
+                if !short || without_new >= PAGES_WITHOUT_NEW {
+                    break;
+                }
+                continue;
+            }
+            without_new = 0;
             for job in &new_jobs {
                 if let Some(id) = &job.ats_id {
                     seen.insert(id.clone());
                 }
             }
             all_jobs.extend(new_jobs);
+        }
+        if let Some(total) = total {
+            if (all_jobs.len() as f64) < (total as f64) * MIN_COMPLETE {
+                return Err(AppError::collector(format!(
+                    "Google careers listed {} of {} jobs",
+                    all_jobs.len(),
+                    total
+                )));
+            }
         }
         if ctx.include_descriptions && !all_jobs.is_empty() {
             enrich_details(ctx, &mut all_jobs).await;

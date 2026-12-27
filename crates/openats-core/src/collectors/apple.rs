@@ -200,11 +200,24 @@ fn parse_job(item: &Value) -> Vec<Job> {
             }
         }
     }
+    let team_name = item
+        .get("team")
+        .and_then(|team| {
+            team.as_str()
+                .map(str::to_string)
+                .or_else(|| team.get("name").and_then(Value::as_str).map(str::to_string))
+        })
+        .filter(|name| !name.trim().is_empty());
     if let Some(team) = item.get("team") {
         if team.is_object() {
             raw_base.insert("team".to_string(), team.clone());
         }
     }
+    let commitment = item
+        .get("standardWeeklyHours")
+        .and_then(Value::as_f64)
+        .filter(|hours| *hours > 0.0)
+        .map(|hours| format!("{}h/week", hours as i64));
     let multiple = locations.len() > 1;
     let all_locations: Vec<Value> = locations
         .iter()
@@ -237,6 +250,8 @@ fn parse_job(item: &Value) -> Vec<Job> {
         job.is_remote = is_remote;
         job.description = description.clone();
         job.employment_type = employment_type.clone();
+        job.team = team_name.clone();
+        job.commitment = commitment.clone();
         job.requisition_id = if !req_id.is_empty() {
             Some(req_id.clone())
         } else if !position_id.is_empty() {

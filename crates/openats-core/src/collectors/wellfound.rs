@@ -2,46 +2,50 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use async_trait::async_trait;
-use futures_util::future::join_all;
+use chrono::{DateTime, SecondsFormat, Utc};
 use regex::Regex;
 use reqwest::Method;
-use serde_json::{json, Value};
+use serde_json::{Map, Value};
 
-use crate::collectors::helpers::truncate_chars;
+use crate::collectors::helpers::{strip_html, truncate_chars};
 use crate::collectors::{Collector, CollectorContext};
 use crate::error::{AppError, Result};
 use crate::http::{header_map, HttpClient, RequestOptions};
-use crate::models::{AtsType, Job};
+use crate::models::{AtsType, EmploymentType, Job};
 
 const WELLFOUND_BASE: &str = "https://wellfound.com";
-const FIRECRAWL_BASE: &str = "https://api.firecrawl.dev";
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: f64 = 2.0;
+const MAX_PAGES_PER_ROLE: usize = 200;
+const RESULTS_PREFIX: &str = "seoLandingPageJobSearchResults(";
 
 const DEFAULT_ROLE_SLUGS: &[&str] = &[
     "software-engineer",
     "frontend-engineer",
     "backend-engineer",
-    "fullstack-engineer",
+    "full-stack-engineer",
     "mobile-engineer",
-    "data-engineer",
-    "data-scientist",
-    "machine-learning-engineer",
     "devops-engineer",
     "engineering-manager",
-    "founding-engineer",
+    "data-engineer",
+    "data-scientist",
+    "data-analyst",
+    "machine-learning-engineer",
     "product-manager",
     "designer",
-    "ux-designer",
     "product-designer",
+    "ux-designer",
+    "ui-ux-designer",
+    "graphic-designer",
     "marketing-manager",
-    "growth-marketing-manager",
-    "content-marketing-manager",
+    "growth-marketer",
+    "sales-manager",
     "account-executive",
-    "customer-success-manager",
+    "account-manager",
     "operations-manager",
     "finance-manager",
-    "founders-associate",
+    "financial-analyst",
+    "hr-manager",
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -54,90 +58,55 @@ impl Collector for WellfoundCollector {
     }
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
-        let api_key = match firecrawl_api_key() {
-            Some(api_key) => api_key,
-            None => {
-                return Err(AppError::collector(
-                    "Wellfound requires a Firecrawl API key — the site is gated behind Akamai and won't respond to direct httpx requests. Pass firecrawl_api_key=… to the collector or set the FIRECRAWL_API_KEY env variable.",
-                ));
-            }
-        };
-
-        let mut urls = vec![format!("{WELLFOUND_BASE}/jobs")];
-        for slug in DEFAULT_ROLE_SLUGS {
-            urls.push(format!("{WELLFOUND_BASE}/role/{slug}"));
-        }
-        let fetch_futures = urls.into_iter().map(|url| {
-            let client = ctx.client.clone();
-            let api_key = api_key.clone();
-            async move { fetch_url(&client, &api_key, &url).await }
-        });
-        let fetch_results = join_all(fetch_futures).await;
-
-        let mut jobs = Vec::new();
+        let mut jobs: Vec<Job> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
-        for result in fetch_results {
-            for job in result? {
-                if let Some(ats_id) = job.ats_id.clone() {
-                    if seen.insert(ats_id) {
+        for role in DEFAULT_ROLE_SLUGS {
+            let listings = match fetch_role(&ctx.client, role).await {
+                Ok(listings) => listings,
+                Err(_) => Vec::new(),
+            };
+            for job in listings {
+                if let Some(id) = job.ats_id.clone() {
+                    if seen.insert(id) {
                         jobs.push(job);
                     }
                 }
             }
         }
-
-        if ctx.include_descriptions && !jobs.is_empty() {
-            let enrich_futures = jobs.iter().map(|job| {
-                let client = ctx.client.clone();
-                let api_key = api_key.clone();
-                let url = job.url.clone();
-                let title = job.title.clone();
-                async move { enrich_description(&client, &api_key, &url, &title).await }
-            });
-            let descriptions = join_all(enrich_futures).await;
-            for (job, description) in jobs.iter_mut().zip(descriptions) {
-                if let Some(description) = description {
-                    let existing_falsy = job
-                        .description
-                        .as_deref()
-                        .map(|value| value.is_empty())
-                        .unwrap_or(true);
-                    if existing_falsy {
-                        job.description = Some(description);
-                    }
-                }
-            }
-        }
-
         Ok(jobs)
     }
 
     async fn get_description(&self, ctx: &CollectorContext, job: &Job) -> Result<Option<String>> {
-        if let Some(description) = &job.description {
-            if !description.is_empty() {
-                return Ok(Some(description.clone()));
-            }
+        if job
+            .description
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
+        {
+            return Ok(job.description.clone());
         }
-        let Some(api_key) = firecrawl_api_key() else {
+        let Ok(response) = ctx
+            .client
+            .request(
+                Method::GET,
+                &job.url,
+                RequestOptions {
+                    headers: wellfound_headers(),
+                    max_retries: 1,
+                    allow_not_found: true,
+                    ..Default::default()
+                },
+            )
+            .await
+        else {
             return Ok(None);
         };
-        match firecrawl_collect(&ctx.client, &api_key, &job.url).await {
-            Ok(markdown) if !markdown.is_empty() => {
-                if let Some(description) = description_from_markdown(&markdown, &job.title) {
-                    let description = truncate_chars(&description, 25_000);
-                    let existing_falsy = job
-                        .description
-                        .as_deref()
-                        .map(|value| value.is_empty())
-                        .unwrap_or(true);
-                    if !description.is_empty() && existing_falsy {
-                        return Ok(Some(description));
-                    }
-                }
-                Ok(job.description.clone())
-            }
-            _ => Ok(job.description.clone()),
+        if response.status().as_u16() != 200 {
+            return Ok(None);
         }
+        let Ok(html) = response.text().await else {
+            return Ok(None);
+        };
+        Ok(posting_description(&html))
     }
 }
 
@@ -145,452 +114,376 @@ pub fn create() -> Box<dyn Collector> {
     Box::new(WellfoundCollector)
 }
 
-fn firecrawl_api_key() -> Option<String> {
-    std::env::var("FIRECRAWL_API_KEY")
-        .ok()
-        .filter(|value| !value.is_empty())
+fn wellfound_headers() -> reqwest::header::HeaderMap {
+    header_map(&[
+        ("User-Agent", "Mozilla/5.0 (compatible; openats/1.0)"),
+        ("Accept", "text/html,application/xhtml+xml"),
+    ])
 }
 
-async fn fetch_url(client: &HttpClient, api_key: &str, url: &str) -> Result<Vec<Job>> {
-    let markdown = firecrawl_collect(client, api_key, url).await?;
-    if markdown.is_empty() {
-        return Ok(Vec::new());
+fn next_data_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"(?is)<script id="__NEXT_DATA__"[^>]*>(.*?)</script>"#).unwrap())
+}
+
+async fn fetch_role(client: &HttpClient, role: &str) -> Result<Vec<Job>> {
+    let first = match fetch_role_page(client, role, 1).await? {
+        Some(page) => page,
+        None => return Ok(Vec::new()),
+    };
+    let mut listings = first.0;
+    let page_count = first.1.min(MAX_PAGES_PER_ROLE);
+    for page in 2..=page_count {
+        if let Some((mut more, _)) = fetch_role_page(client, role, page).await? {
+            listings.append(&mut more);
+        }
     }
-    Ok(parse_markdown(&markdown))
+    Ok(listings)
 }
 
-async fn enrich_description(
+async fn fetch_role_page(
     client: &HttpClient,
-    api_key: &str,
+    role: &str,
+    page: usize,
+) -> Result<Option<(Vec<Job>, usize)>> {
+    let mut url = format!("{WELLFOUND_BASE}/role/{role}");
+    if page > 1 {
+        url.push_str(&format!("?page={page}"));
+    }
+    let response = client
+        .request(
+            Method::GET,
+            &url,
+            RequestOptions {
+                headers: wellfound_headers(),
+                max_retries: MAX_RETRIES,
+                retry_base_delay: RETRY_BASE_DELAY,
+                retryable_statuses: vec![403, 429],
+                allow_not_found: true,
+                ..Default::default()
+            },
+        )
+        .await;
+    let response = match response {
+        Ok(response) => response,
+        Err(AppError::CompanyNotFound(_))
+        | Err(AppError::Status(301 | 302 | 303 | 307 | 308 | 404)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if matches!(
+        response.status().as_u16(),
+        301 | 302 | 303 | 307 | 308 | 404
+    ) {
+        return Ok(None);
+    }
+    if response.status().as_u16() != 200 {
+        return Err(AppError::collector(format!(
+            "Wellfound returned {} for {url}",
+            response.status().as_u16()
+        )));
+    }
+    let html = response.text().await?;
+    parse_role_page(&html, role, page, &url)
+}
+
+fn parse_role_page(
+    html: &str,
+    role: &str,
+    page: usize,
     url: &str,
-    title: &str,
-) -> Option<String> {
-    let markdown = match firecrawl_collect(client, api_key, url).await {
-        Ok(markdown) => markdown,
-        Err(_) => return None,
-    };
-    if markdown.is_empty() {
-        return None;
-    }
-    let description = description_from_markdown(&markdown, title)?;
-    Some(truncate_chars(&description, 25_000))
-}
-
-async fn firecrawl_collect(client: &HttpClient, api_key: &str, url: &str) -> Result<String> {
-    let body = json!({"url": url, "formats": ["markdown"]});
-    let authorization = format!("Bearer {api_key}");
-    let options = RequestOptions {
-        headers: header_map(&[
-            ("Authorization", authorization.as_str()),
-            ("Content-Type", "application/json"),
-        ]),
-        json: Some(body),
-        max_retries: MAX_RETRIES,
-        retry_base_delay: RETRY_BASE_DELAY,
-        retryable_statuses: vec![408, 429],
-        allow_not_found: true,
-        ..Default::default()
-    };
-    let endpoint = format!("{FIRECRAWL_BASE}/v1/collect");
-    match client.request(Method::POST, &endpoint, options).await {
-        Ok(response) => {
-            let status = response.status().as_u16();
-            if status == 200 {
-                let payload: Value = match response.json().await {
-                    Ok(payload) => payload,
-                    Err(_) => return Ok(String::new()),
-                };
-                let markdown = payload
-                    .get("data")
-                    .and_then(Value::as_object)
-                    .and_then(|data| data.get("markdown"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                Ok(markdown)
-            } else {
-                let text = response.text().await.unwrap_or_default();
-                let snippet: String = text.chars().take(200).collect();
-                Err(AppError::collector(format!(
-                    "Firecrawl returned {status} for {url}: {snippet}"
-                )))
-            }
+) -> Result<Option<(Vec<Job>, usize)>> {
+    let raw = next_data_re()
+        .captures(html)
+        .and_then(|captures| captures.get(1))
+        .map(|value| value.as_str())
+        .ok_or_else(|| AppError::collector(format!("Wellfound page {url} carries no job data")))?;
+    let data: Value = serde_json::from_str(raw)
+        .map_err(|_| AppError::collector(format!("Wellfound page {url} carries no job data")))?;
+    let cache = data
+        .get("props")
+        .and_then(|value| value.get("pageProps"))
+        .and_then(|value| value.get("apolloState"))
+        .and_then(|value| value.get("data"))
+        .and_then(Value::as_object)
+        .ok_or_else(|| AppError::collector(format!("Wellfound page {url} carries no job data")))?;
+    let queries = cache
+        .get("ROOT_QUERY")
+        .and_then(|value| value.get("talent"))
+        .and_then(Value::as_object)
+        .ok_or_else(|| AppError::collector(format!("Wellfound page {url} carries no job data")))?;
+    let mut selected: Option<&Value> = None;
+    let mut page_count = 1usize;
+    for (key, value) in queries {
+        if !key.starts_with(RESULTS_PREFIX) || !key.ends_with(')') {
+            continue;
         }
-        Err(AppError::Status(status)) => Err(AppError::collector(format!(
-            "Firecrawl returned {status} for {url}: "
-        ))),
-        Err(_) => Ok(String::new()),
-    }
-}
-
-struct Marker {
-    start: usize,
-    end: usize,
-    is_job: bool,
-    company: String,
-    ats_id: String,
-    title: String,
-    slug: String,
-}
-
-fn parse_markdown(markdown: &str) -> Vec<Job> {
-    let mut markers = Vec::new();
-    for captures in company_header_re().captures_iter(markdown) {
-        let Some(full) = captures.get(0) else {
+        let args_raw = &key[RESULTS_PREFIX.len()..key.len() - 1];
+        let Ok(args) = serde_json::from_str::<Value>(args_raw) else {
             continue;
         };
-        let company = captures
-            .get(1)
-            .map(|value| value.as_str().to_string())
-            .unwrap_or_default();
-        markers.push(Marker {
-            start: full.start(),
-            end: full.end(),
-            is_job: false,
-            company,
-            ats_id: String::new(),
-            title: String::new(),
-            slug: String::new(),
-        });
-    }
-    for captures in title_re().captures_iter(markdown) {
-        let Some(full) = captures.get(0) else {
-            continue;
-        };
-        let title = captures
-            .get(1)
-            .map(|value| value.as_str().to_string())
-            .unwrap_or_default();
-        let ats_id = captures
-            .get(2)
-            .map(|value| value.as_str().to_string())
-            .unwrap_or_default();
-        let slug = captures
-            .get(3)
-            .map(|value| value.as_str().to_string())
-            .unwrap_or_default();
-        markers.push(Marker {
-            start: full.start(),
-            end: full.end(),
-            is_job: true,
-            company: String::new(),
-            ats_id,
-            title,
-            slug,
-        });
-    }
-    markers.sort_by_key(|marker| marker.start);
-
-    let mut seen_ids: HashSet<String> = HashSet::new();
-    let mut jobs = Vec::new();
-    let mut current_company = "Unknown".to_string();
-    for index in 0..markers.len() {
-        let marker = &markers[index];
-        if !marker.is_job {
-            let name = marker.company.trim();
-            current_company = if name.is_empty() {
-                "Unknown".to_string()
-            } else {
-                name.to_string()
-            };
+        if args.get("role").and_then(Value::as_str) != Some(role) {
             continue;
         }
-        let ats_id = marker.ats_id.clone();
-        if !seen_ids.insert(ats_id.clone()) {
-            continue;
-        }
-        let title = marker.title.trim().to_string();
-        let slug = marker.slug.clone();
-        let url = format!("{WELLFOUND_BASE}/jobs/{ats_id}-{slug}");
-        let window_start = marker.end;
-        let window = if index + 1 < markers.len() {
-            markdown
-                .get(window_start..markers[index + 1].start)
-                .unwrap_or("")
-                .to_string()
-        } else {
-            markdown
-                .get(window_start..)
-                .map(|tail| tail.chars().take(800).collect::<String>())
-                .unwrap_or_default()
-        };
-        let (location, is_remote, salary_min, salary_max, posted) = parse_job_window(&window);
-        let has_salary = salary_min.map(|value| value != 0.0).unwrap_or(false)
-            || salary_max.map(|value| value != 0.0).unwrap_or(false);
-        let mut job = Job::new(
-            url,
-            title,
-            current_company.clone(),
-            AtsType::Wellfound,
-            Some(ats_id),
-        );
-        job.location = location;
-        job.is_remote = is_remote;
-        job.salary_currency = if has_salary {
-            Some("USD".to_string())
-        } else {
-            None
-        };
-        job.salary_period = if has_salary {
-            Some("YEAR".to_string())
-        } else {
-            None
-        };
-        job.salary_min = salary_min;
-        job.salary_max = salary_max;
-        job.posted_at = posted;
-        jobs.push(job);
-    }
-    jobs
-}
-
-fn description_from_markdown(markdown: &str, title: &str) -> Option<String> {
-    if company_header_re().is_match(markdown) {
-        return None;
-    }
-    let mut lines: Vec<String> = Vec::new();
-    let mut skip_until_body = !title.is_empty();
-    let title_lower = title.to_lowercase();
-    for raw in markdown.lines() {
-        let line = raw.trim();
-        if line.is_empty() {
-            if !lines.is_empty() && lines.last().map(|value| value.as_str()) != Some("") {
-                lines.push(String::new());
-            }
-            continue;
-        }
-        if skip_until_body {
-            if line.to_lowercase().contains(&title_lower) {
-                skip_until_body = false;
-            }
-            continue;
-        }
-        if matches!(line, "Apply" | "Save" | "SaveApply") {
-            continue;
-        }
-        if line.starts_with('[') && line.contains("wellfound.com/jobs/") {
-            continue;
-        }
-        if parse_relative(line).is_some() {
-            continue;
-        }
-        if line.contains('$') && parse_salary(line).is_some() {
-            continue;
-        }
-        let cleaned = markdown_to_text(line);
-        if !cleaned.is_empty() {
-            lines.push(cleaned);
-        }
-    }
-    let text = lines.join("\n");
-    let text = text.trim();
-    static BLANK_RE: OnceLock<Regex> = OnceLock::new();
-    let blank_re = BLANK_RE.get_or_init(|| Regex::new(r"\n{3,}").unwrap());
-    let text = blank_re.replace_all(text, "\n\n");
-    let text = text.trim();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text.to_string())
-    }
-}
-
-fn markdown_to_text(value: &str) -> String {
-    static IMAGE_RE: OnceLock<Regex> = OnceLock::new();
-    static LINK_RE: OnceLock<Regex> = OnceLock::new();
-    static FORMAT_RE: OnceLock<Regex> = OnceLock::new();
-    static SPACE_RE: OnceLock<Regex> = OnceLock::new();
-    let image_re = IMAGE_RE.get_or_init(|| Regex::new(r"!\[[^\]]*\]\([^)]+\)").unwrap());
-    let link_re = LINK_RE.get_or_init(|| Regex::new(r"\[([^\]]+)\]\([^)]+\)").unwrap());
-    let format_re = FORMAT_RE.get_or_init(|| Regex::new(r"[*_`#>]+").unwrap());
-    let space_re = SPACE_RE.get_or_init(|| Regex::new(r"[ \t\r\f\v]+").unwrap());
-    let value = image_re.replace_all(value, " ");
-    let value = link_re.replace_all(value.as_ref(), "$1");
-    let value = format_re.replace_all(value.as_ref(), "");
-    let value = space_re.replace_all(value.as_ref(), " ");
-    value.trim().to_string()
-}
-
-fn parse_job_window(
-    window: &str,
-) -> (
-    Option<String>,
-    Option<bool>,
-    Option<f64>,
-    Option<f64>,
-    Option<String>,
-) {
-    let mut location = None;
-    let mut is_remote = None;
-    let mut salary_min = None;
-    let mut salary_max = None;
-    let mut posted = None;
-
-    for raw in window.lines() {
-        let line = raw.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if matches!(line, "SaveApply" | "Save" | "Apply") {
-            continue;
-        }
-        if line.ends_with("Save") {
-            continue;
-        }
-        if matches!(line, "Full-time" | "Part-time" | "Contract" | "Internship") {
-            continue;
-        }
-        if line.contains('$') && salary_min.is_none() {
-            if let Some((minimum, maximum)) = parse_salary(line) {
-                salary_min = Some(minimum);
-                salary_max = Some(maximum);
-                continue;
-            }
-        }
-        if posted.is_none() {
-            if let Some(date) = parse_relative(line) {
-                posted = Some(date);
-                continue;
-            }
-        }
-        if experience_re().is_match(line) {
-            continue;
-        }
-        if let Some(remote_match) = remote_prefix_re().find(line) {
-            is_remote = Some(true);
-            let tail = line[remote_match.end()..]
-                .trim_start_matches(|character| character == ' ' || character == '•');
-            if location.is_none() {
-                if tail.is_empty() {
-                    location = Some("Remote".to_string());
-                } else {
-                    location = Some(tail.to_string());
+        let args_page = args.get("page").and_then(Value::as_u64).unwrap_or(1) as usize;
+        if args_page == 1 {
+            if let Some(count) = value.get("pageCount").and_then(Value::as_u64) {
+                if count > 0 {
+                    page_count = count as usize;
                 }
             }
-            continue;
         }
-        let lower = line.to_lowercase();
-        if matches!(
-            lower.as_str(),
-            "in office" | "on-site" | "onsite" | "in-office"
-        ) {
-            is_remote = Some(false);
-            continue;
-        }
-        if location.is_none() && !line.starts_with('[') && line.chars().count() < 120 {
-            location = Some(line.to_string());
+        if args_page == page {
+            selected = Some(value);
         }
     }
-
-    (location, is_remote, salary_min, salary_max, posted)
+    let Some(results) = selected else {
+        if page > 1 {
+            return Ok(None);
+        }
+        return Err(AppError::collector(format!(
+            "Wellfound page {url} carries no job search results"
+        )));
+    };
+    let mut jobs = Vec::new();
+    if let Some(startups) = results.get("startups").and_then(Value::as_array) {
+        for startup_ref in startups {
+            let Some(startup) = resolve_ref(cache, startup_ref) else {
+                continue;
+            };
+            let Some(listings) = startup
+                .get("highlightedJobListings")
+                .and_then(Value::as_array)
+            else {
+                continue;
+            };
+            for listing_ref in listings {
+                let Some(listing) = resolve_ref(cache, listing_ref) else {
+                    continue;
+                };
+                if let Some(job) = parse_listing(startup, listing) {
+                    jobs.push(job);
+                }
+            }
+        }
+    }
+    Ok(Some((jobs, page_count)))
 }
 
-fn parse_salary(text: &str) -> Option<(f64, f64)> {
-    if let Some(captures) = salary_range_re().captures(text) {
-        let first = captures.get(1)?.as_str();
-        let first_suffix = captures.get(2).map(|value| value.as_str()).unwrap_or("");
-        let second = captures.get(3)?.as_str();
-        let second_suffix = captures.get(4).map(|value| value.as_str()).unwrap_or("");
-        let effective_second_suffix = if second_suffix.is_empty() {
-            first_suffix
-        } else {
-            second_suffix
-        };
-        let low = scale_salary(first, first_suffix);
-        let high = scale_salary(second, effective_second_suffix);
-        return Some((low, high));
+fn resolve_ref<'a>(cache: &'a Map<String, Value>, value: &Value) -> Option<&'a Map<String, Value>> {
+    let reference = value.get("__ref").and_then(Value::as_str)?;
+    cache.get(reference).and_then(Value::as_object)
+}
+
+fn parse_listing(startup: &Map<String, Value>, item: &Map<String, Value>) -> Option<Job> {
+    let ats_id = value_text(item.get("id"))?;
+    if !ats_id.chars().all(|ch| ch.is_ascii_digit()) {
+        return None;
     }
-    if let Some(captures) = salary_single_re().captures(text) {
-        if text.contains('$') {
-            let amount = scale_salary(
-                captures.get(1)?.as_str(),
-                captures.get(2).map(|value| value.as_str()).unwrap_or(""),
-            );
-            return Some((amount, amount));
+    let title = value_text(item.get("title"))?;
+    let slug = value_text(item.get("slug"))?;
+    let company = value_text(startup.get("name"))?;
+    let ats_source = item.get("atsSource").filter(|value| !value.is_null());
+    let auto_posted = item.get("autoPosted") == Some(&Value::Bool(true));
+    if ats_source.is_some() || auto_posted {
+        return None;
+    }
+    let compensation = value_text(item.get("compensation"));
+    let (currency, salary_min, salary_max) = parse_compensation(compensation.as_deref());
+    let locations = string_list(item.get("locationNames"));
+    let remote_locations = string_list(item.get("acceptedRemoteLocationNames"));
+    let location = if locations.is_empty() {
+        if remote_locations.is_empty() {
+            None
+        } else {
+            Some(remote_locations.join("; "))
+        }
+    } else {
+        Some(locations.join("; "))
+    };
+    let workplace_type = item
+        .get("remoteConfig")
+        .and_then(Value::as_object)
+        .and_then(|config| config.get("kind"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let is_remote = item.get("remote").and_then(Value::as_bool);
+    let experience = item
+        .get("yearsExperienceMin")
+        .and_then(Value::as_i64)
+        .map(|value| value.to_string());
+    let employment_type = match item.get("jobType").and_then(Value::as_str) {
+        Some("full-time") => Some(EmploymentType::FullTime),
+        Some("part-time") => Some(EmploymentType::PartTime),
+        Some("contract") => Some(EmploymentType::Contract),
+        Some("internship") => Some(EmploymentType::Intern),
+        _ => None,
+    };
+    let description = item
+        .get("description")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| truncate_chars(value, 25_000));
+    let posted_at = item
+        .get("liveStartAt")
+        .and_then(Value::as_i64)
+        .filter(|value| *value > 0)
+        .and_then(|value| DateTime::<Utc>::from_timestamp(value, 0))
+        .map(|value| value.to_rfc3339_opts(SecondsFormat::Secs, false));
+    let url = format!("{WELLFOUND_BASE}/jobs/{ats_id}-{slug}");
+    let mut raw = Map::new();
+    for (key, value) in [
+        ("company_slug", startup.get("slug")),
+        ("company_id", startup.get("id")),
+        ("role", item.get("primaryRoleTitle")),
+        ("years_experience_max", item.get("yearsExperienceMax")),
+    ] {
+        if let Some(value) = value.filter(|value| !value.is_null()) {
+            raw.insert(key.to_string(), value.clone());
+        }
+    }
+    if !remote_locations.is_empty() {
+        raw.insert(
+            "remote_locations".to_string(),
+            Value::Array(remote_locations.into_iter().map(Value::String).collect()),
+        );
+    }
+    let mut job = Job::new(url, title, company, AtsType::Wellfound, Some(ats_id));
+    job.location = location;
+    job.workplace_type = workplace_type;
+    job.is_remote = is_remote;
+    job.salary_summary = compensation;
+    job.salary_currency = currency;
+    job.salary_period = job.salary_currency.as_ref().map(|_| "YEAR".to_string());
+    job.salary_min = salary_min;
+    job.salary_max = salary_max;
+    job.experience = experience;
+    job.employment_type = employment_type.map(|value| value.as_str().to_string());
+    job.description = description;
+    job.posted_at = posted_at;
+    job.raw = if raw.is_empty() {
+        None
+    } else {
+        Some(Value::Object(raw))
+    };
+    Some(job)
+}
+
+fn value_text(value: Option<&Value>) -> Option<String> {
+    let text = match value? {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => number.to_string(),
+        _ => return None,
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(items) = value.and_then(Value::as_array) {
+        for item in items {
+            if let Some(text) = item.as_str().map(str::trim).filter(|text| !text.is_empty()) {
+                if !out.iter().any(|existing| existing == text) {
+                    out.push(text.to_string());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_compensation(text: Option<&str>) -> (Option<String>, Option<f64>, Option<f64>) {
+    let Some(text) = text else {
+        return (None, None, None);
+    };
+    let part = text.split('•').next().unwrap_or("").trim();
+    let lower = part.to_lowercase();
+    let up_to = lower.starts_with("up to ");
+    let body = if up_to { part[6..].trim() } else { part };
+    let numbers: Vec<&str> = body
+        .split(|ch: char| !(ch.is_ascii_digit() || ch == ',' || ch == '.'))
+        .filter(|token| !token.is_empty())
+        .collect();
+    if numbers.is_empty() {
+        return (None, None, None);
+    }
+    let currency = if body.contains('$') {
+        if body.contains("CAD") {
+            Some("CAD")
+        } else {
+            Some("USD")
+        }
+    } else if body.contains('€') {
+        Some("EUR")
+    } else if body.contains('£') {
+        Some("GBP")
+    } else if body.contains('₹') {
+        Some("INR")
+    } else if body.contains("AED") {
+        Some("AED")
+    } else {
+        None
+    };
+    let Some(currency) = currency else {
+        return (None, None, None);
+    };
+    let parse_amount = |token: &str| -> Option<f64> {
+        let mut value = token.replace(',', "").parse::<f64>().ok()?;
+        let tail = body
+            .find(token)
+            .map(|index| body[index + token.len()..].trim_start())
+            .unwrap_or("");
+        if tail.starts_with('k') || tail.starts_with('K') {
+            value *= 1_000.0;
+        } else if tail.starts_with('L') || tail.starts_with('l') {
+            value *= 100_000.0;
+        }
+        Some(value)
+    };
+    let low = numbers.first().and_then(|token| parse_amount(token));
+    let high = numbers.get(1).and_then(|token| parse_amount(token));
+    if up_to {
+        (Some(currency.to_string()), None, low)
+    } else {
+        (Some(currency.to_string()), low, high.or(low))
+    }
+}
+
+fn posting_description(html: &str) -> Option<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let regex = RE.get_or_init(|| {
+        Regex::new(r#"(?is)<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>"#)
+            .unwrap()
+    });
+    for captures in regex.captures_iter(html) {
+        let raw = captures.get(1).map(|value| value.as_str()).unwrap_or("");
+        let Ok(value) = serde_json::from_str::<Value>(raw) else {
+            continue;
+        };
+        let Some(object) = value.as_object() else {
+            continue;
+        };
+        let is_posting = match object.get("@type") {
+            Some(Value::String(kind)) => kind == "JobPosting",
+            Some(Value::Array(kinds)) => {
+                kinds.iter().any(|kind| kind.as_str() == Some("JobPosting"))
+            }
+            _ => false,
+        };
+        if !is_posting {
+            continue;
+        }
+        if let Some(description) = object.get("description").and_then(Value::as_str) {
+            let text = strip_html(description);
+            if !text.trim().is_empty() {
+                return Some(truncate_chars(text.trim(), 25_000));
+            }
         }
     }
     None
-}
-
-fn scale_salary(number: &str, suffix: &str) -> f64 {
-    let value = number.parse::<f64>().unwrap_or(0.0);
-    if suffix.eq_ignore_ascii_case("k") {
-        value * 1_000.0
-    } else {
-        value
-    }
-}
-
-fn parse_relative(text: &str) -> Option<String> {
-    if today_re().is_match(text) {
-        return Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false));
-    }
-    let captures = relative_re().captures(text)?;
-    let count = captures.get(1)?.as_str().parse::<i64>().ok()?;
-    let unit = captures.get(2)?.as_str().to_lowercase();
-    let seconds_per_unit: i64 = match unit.as_str() {
-        "minute" => 60,
-        "hour" => 3_600,
-        "day" => 86_400,
-        "week" => 86_400 * 7,
-        "month" => 86_400 * 30,
-        "year" => 86_400 * 365,
-        _ => 0,
-    };
-    let delta = count.saturating_mul(seconds_per_unit);
-    if delta == 0 {
-        return None;
-    }
-    let timestamp = chrono::Utc::now() - chrono::Duration::seconds(delta);
-    Some(timestamp.to_rfc3339_opts(chrono::SecondsFormat::Secs, false))
-}
-
-fn company_header_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"\[\*\*([^*\n]{1,200})\*\*\]\((https?://wellfound\.com/company/[^)]+)\)")
-            .unwrap()
-    })
-}
-
-fn title_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"\[([^\]\n]{2,200})\]\(https?://wellfound\.com/jobs/(\d+)-([a-z0-9-]+)\)")
-            .unwrap()
-    })
-}
-
-fn salary_range_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"\$(\d+(?:\.\d+)?)\s*([Kk]?)\s*[–-]\s*\$?(\d+(?:\.\d+)?)\s*([Kk]?)").unwrap()
-    })
-}
-
-fn salary_single_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\$(\d+(?:\.\d+)?)\s*([Kk]?)").unwrap())
-}
-
-fn relative_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)^\s*(\d+)\s*(minute|hour|day|week|month|year)s?\s*ago\s*$").unwrap()
-    })
-}
-
-fn today_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^\s*(today|yesterday|just posted)\s*$").unwrap())
-}
-
-fn experience_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^\s*(\d+)\s*years?\s*of\s*exp\b").unwrap())
-}
-
-fn remote_prefix_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?i)^\s*(?:remote(?:\s+only)?|fully\s+remote)\b\s*").unwrap())
 }

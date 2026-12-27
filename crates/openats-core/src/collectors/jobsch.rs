@@ -1,8 +1,11 @@
 use async_trait::async_trait;
-use futures_util::future::join_all;
+use chrono::{Duration as ChronoDuration, NaiveDateTime, Utc};
+use futures_util::future::{join_all, BoxFuture};
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::sync::OnceLock;
 
 use crate::collectors::helpers::{html_unescape, parse_iso_datetime, strip_html, truncate_chars};
@@ -18,6 +21,7 @@ const RETRY_BASE_DELAY: f64 = 1.5;
 const DETAIL_CONCURRENCY: usize = 4;
 const MAX_USABLE_OFFSET: i64 = 2000;
 const DEFAULT_MAX_PAGES: usize = 100;
+const MAX_DATE_WINDOWS: usize = 1_000;
 
 const QUERY_SEEDS: &[&str] = &[
     "developer",
@@ -307,7 +311,12 @@ fn extract_description(text: &str) -> Option<String> {
     extract_meta_description(text)
 }
 
-async fn fetch_page(client: &HttpClient, start: i64, query: Option<&str>) -> Result<Value> {
+async fn fetch_page(
+    client: &HttpClient,
+    start: i64,
+    query: Option<&str>,
+    dates: Option<(&str, &str)>,
+) -> Result<Value> {
     let mut params = vec![
         ("start".to_string(), start.to_string()),
         ("rows".to_string(), PER_PAGE.to_string()),
@@ -316,6 +325,10 @@ async fn fetch_page(client: &HttpClient, start: i64, query: Option<&str>) -> Res
         if !query.is_empty() {
             params.push(("query".to_string(), query.to_string()));
         }
+    }
+    if let Some((from, to)) = dates {
+        params.push(("publication-date-from".to_string(), from.to_string()));
+        params.push(("publication-date-to".to_string(), to.to_string()));
     }
     let result = client
         .request(
@@ -369,7 +382,7 @@ async fn run_fetch(client: &HttpClient, query: Option<&str>, max_pages: usize) -
     let mut seen: HashSet<String> = HashSet::new();
     let mut jobs: Vec<Job> = Vec::new();
 
-    let first = fetch_page(client, 0, query).await?;
+    let first = fetch_page(client, 0, query, None).await?;
     let total = py_int(first.get("total_hits"));
     absorb_documents(first.get("documents"), &mut seen, &mut jobs);
 
@@ -383,7 +396,7 @@ async fn run_fetch(client: &HttpClient, query: Option<&str>, max_pages: usize) -
         let offsets: Vec<i64> = (1..page_count as i64).map(|i| PER_PAGE * i).collect();
         let futures = offsets
             .iter()
-            .map(|offset| fetch_page(client, *offset, query));
+            .map(|offset| fetch_page(client, *offset, query, None));
         let results = join_all(futures).await;
         for result in results {
             let payload = result?;
@@ -393,7 +406,130 @@ async fn run_fetch(client: &HttpClient, query: Option<&str>, max_pages: usize) -
     Ok(jobs)
 }
 
-async fn fetch_detail_description(client: &HttpClient, url: &str) -> Option<String> {
+fn format_date(value: NaiveDateTime) -> String {
+    value.format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+fn walk_dates<'a>(
+    client: &'a HttpClient,
+    start: NaiveDateTime,
+    end: NaiveDateTime,
+    windows: Arc<AtomicUsize>,
+) -> BoxFuture<'a, Result<Vec<Job>>> {
+    Box::pin(async move {
+        if windows.fetch_add(1, Ordering::SeqCst) >= MAX_DATE_WINDOWS {
+            return Err(AppError::Collector(
+                "jobs.ch publication-date walk exceeded window guard".to_string(),
+            ));
+        }
+        let from = format_date(start);
+        let to = format_date(end);
+        let first = fetch_page(client, 0, None, Some((&from, &to))).await?;
+        let total = py_int(first.get("total_hits"));
+        if total > MAX_USABLE_OFFSET {
+            let middle = start + (end - start) / 2;
+            if start < middle && middle < end {
+                let left = walk_dates(client, start, middle, windows.clone());
+                let right = walk_dates(client, middle, end, windows);
+                let (left, right) = futures_util::future::join(left, right).await;
+                let mut jobs = left?;
+                jobs.extend(right?);
+                return Ok(jobs);
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut jobs = Vec::new();
+        absorb_documents(first.get("documents"), &mut seen, &mut jobs);
+        if total > PER_PAGE {
+            let usable = total.min(MAX_USABLE_OFFSET);
+            let page_count = (((usable + PER_PAGE - 1) / PER_PAGE) as usize).min(DEFAULT_MAX_PAGES);
+            let offsets: Vec<i64> = (1..page_count as i64)
+                .map(|index| PER_PAGE * index)
+                .collect();
+            for chunk in offsets.chunks(4) {
+                let results = join_all(
+                    chunk
+                        .iter()
+                        .map(|offset| fetch_page(client, *offset, None, Some((&from, &to)))),
+                )
+                .await;
+                for result in results {
+                    let payload = result?;
+                    absorb_documents(payload.get("documents"), &mut seen, &mut jobs);
+                }
+            }
+        }
+        Ok(jobs)
+    })
+}
+
+fn api_description(item: &Map<String, Value>) -> Option<String> {
+    if let Some(template_text) = item.get("template_text").and_then(Value::as_str) {
+        let body = strip_html(template_text);
+        if !body.trim().is_empty() {
+            let mut parts = vec![body.trim().to_string()];
+            if let Some(lead) = item.get("template_lead_text").and_then(Value::as_str) {
+                let lead = strip_html(lead);
+                if !lead.trim().is_empty() {
+                    parts.insert(0, lead.trim().to_string());
+                }
+            }
+            if let Some(contact) = item.get("template_contact_address").and_then(Value::as_str) {
+                let contact = strip_html(contact);
+                if !contact.trim().is_empty() {
+                    parts.push(contact.trim().to_string());
+                }
+            }
+            return Some(truncate_chars(&parts.join("\n\n"), 25_000));
+        }
+    }
+    if let Some(template) = item.get("template").and_then(Value::as_str) {
+        let text = strip_html(template);
+        if !text.trim().is_empty() {
+            return Some(truncate_chars(text.trim(), 25_000));
+        }
+    }
+    None
+}
+
+async fn fetch_detail_description(client: &HttpClient, job_id: &str, url: &str) -> Option<String> {
+    let api_url = format!("https://www.jobs.ch/api/v1/public/search/job/{job_id}");
+    if let Ok(response) = client
+        .request(
+            reqwest::Method::GET,
+            &api_url,
+            RequestOptions {
+                headers: header_map(&[
+                    ("User-Agent", "Mozilla/5.0"),
+                    ("Accept", "application/json"),
+                ]),
+                max_retries: 1,
+                ..Default::default()
+            },
+        )
+        .await
+    {
+        if response.status() == reqwest::StatusCode::OK {
+            if let Ok(item) = response.json::<Value>().await {
+                if let Some(object) = item.as_object() {
+                    let matches_id = match object.get("job_id") {
+                        Some(Value::String(value)) => value == job_id,
+                        Some(Value::Number(value)) => value.to_string() == job_id,
+                        _ => false,
+                    };
+                    if matches_id {
+                        if let Some(description) = api_description(object) {
+                            return Some(description);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fetch_detail_description_html(client, url).await
+}
+
+async fn fetch_detail_description_html(client: &HttpClient, url: &str) -> Option<String> {
     let response = client
         .request(
             reqwest::Method::GET,
@@ -422,7 +558,7 @@ async fn fetch_detail_description(client: &HttpClient, url: &str) -> Option<Stri
 #[async_trait]
 impl Collector for JobsChCollector {
     fn ats(&self) -> AtsType {
-        AtsType::JobsCz
+        AtsType::Jobsch
     }
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
@@ -467,13 +603,36 @@ impl Collector for JobsChCollector {
             }
         }
 
+        let latest = Utc::now().naive_utc() + ChronoDuration::days(2);
+        let windows = Arc::new(AtomicUsize::new(0));
+        let start = chrono::NaiveDate::from_ymd_opt(2000, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        match walk_dates(&ctx.client, start, latest, windows).await {
+            Ok(dated) => {
+                for job in dated {
+                    let Some(ats_id) = job.ats_id.clone() else {
+                        continue;
+                    };
+                    if seen.insert(ats_id) {
+                        all_jobs.push(job);
+                    }
+                }
+            }
+            Err(err) => return Err(err),
+        }
+
         if ctx.include_descriptions && !all_jobs.is_empty() {
-            let urls: Vec<String> = all_jobs.iter().map(|j| j.url.clone()).collect();
-            let mut descriptions: Vec<Option<String>> = Vec::with_capacity(urls.len());
-            for chunk in urls.chunks(DETAIL_CONCURRENCY) {
+            let targets: Vec<(String, String)> = all_jobs
+                .iter()
+                .filter_map(|job| job.ats_id.clone().map(|id| (id, job.url.clone())))
+                .collect();
+            let mut descriptions: Vec<Option<String>> = Vec::with_capacity(targets.len());
+            for chunk in targets.chunks(DETAIL_CONCURRENCY) {
                 let futures = chunk
                     .iter()
-                    .map(|url| fetch_detail_description(&ctx.client, url));
+                    .map(|(id, url)| fetch_detail_description(&ctx.client, id, url));
                 descriptions.extend(join_all(futures).await);
             }
             for (job, description) in all_jobs.iter_mut().zip(descriptions) {
@@ -494,6 +653,9 @@ impl Collector for JobsChCollector {
                 return Ok(Some(description.clone()));
             }
         }
-        Ok(fetch_detail_description(&ctx.client, &job.url).await)
+        Ok(
+            fetch_detail_description(&ctx.client, job.ats_id.as_deref().unwrap_or(""), &job.url)
+                .await,
+        )
     }
 }

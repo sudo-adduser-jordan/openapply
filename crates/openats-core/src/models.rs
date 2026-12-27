@@ -57,6 +57,12 @@ pub enum AtsType {
     Recruitee,
     Taleo,
     Teamtailor,
+    Jobscore,
+    Comeet,
+    Recruiterflow,
+    Homerun,
+    Hiringthing,
+    Paylocity,
     Custom,
 }
 
@@ -113,6 +119,12 @@ impl AtsType {
         AtsType::Recruitee,
         AtsType::Taleo,
         AtsType::Teamtailor,
+        AtsType::Jobscore,
+        AtsType::Comeet,
+        AtsType::Recruiterflow,
+        AtsType::Homerun,
+        AtsType::Hiringthing,
+        AtsType::Paylocity,
         AtsType::Custom,
     ];
 
@@ -169,6 +181,12 @@ impl AtsType {
             AtsType::Recruitee => "recruitee",
             AtsType::Taleo => "taleo",
             AtsType::Teamtailor => "teamtailor",
+            AtsType::Jobscore => "jobscore",
+            AtsType::Comeet => "comeet",
+            AtsType::Recruiterflow => "recruiterflow",
+            AtsType::Homerun => "homerun",
+            AtsType::Hiringthing => "hiringthing",
+            AtsType::Paylocity => "paylocity",
             AtsType::Custom => "custom",
         }
     }
@@ -313,6 +331,18 @@ pub struct Job {
     pub fetched_at: Option<String>,
     pub language: Option<String>,
     pub raw: Option<serde_json::Value>,
+    pub team: Option<String>,
+    pub apply_url: Option<String>,
+    pub commitment: Option<String>,
+    pub workplace_type: Option<String>,
+    pub locations: Option<Vec<String>>,
+    pub lat: Option<f64>,
+    pub lon: Option<f64>,
+    pub experience: Option<String>,
+    pub application_deadline: Option<String>,
+    pub source_created_at: Option<String>,
+    pub source_updated_at: Option<String>,
+    pub company_website: Option<String>,
 }
 
 impl Job {
@@ -347,6 +377,18 @@ impl Job {
             fetched_at: Some(now_iso()),
             language: None,
             raw: None,
+            team: None,
+            apply_url: None,
+            commitment: None,
+            workplace_type: None,
+            locations: None,
+            lat: None,
+            lon: None,
+            experience: None,
+            application_deadline: None,
+            source_created_at: None,
+            source_updated_at: None,
+            company_website: None,
         };
         job.finalize();
         job
@@ -416,6 +458,7 @@ fn posting_tenant(ats_type: AtsType, url: &str) -> Option<String> {
             | AtsType::Phenom
             | AtsType::Successfactors
             | AtsType::Taleo
+            | AtsType::Recruiterflow
     ) {
         return None;
     }
@@ -432,6 +475,11 @@ fn posting_tenant(ats_type: AtsType, url: &str) -> Option<String> {
             .filter(|value| !value.is_empty());
         if let Some(org) = org {
             return Some(format!("{host}/{org}"));
+        }
+    }
+    if matches!(ats_type, AtsType::Recruiterflow) {
+        if let Some(segment) = parsed.path().split('/').find(|segment| !segment.is_empty()) {
+            return Some(format!("{host}/{segment}"));
         }
     }
     Some(host)

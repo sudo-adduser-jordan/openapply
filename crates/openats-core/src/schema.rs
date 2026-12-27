@@ -80,7 +80,19 @@ CREATE TABLE IF NOT EXISTS jobs_recent (
     posted_at TEXT,
     fetched_at TEXT,
     language TEXT,
-    raw TEXT
+    raw TEXT,
+    team TEXT,
+    apply_url TEXT,
+    commitment TEXT,
+    workplace_type TEXT,
+    locations TEXT,
+    lat REAL,
+    lon REAL,
+    experience TEXT,
+    application_deadline TEXT,
+    source_created_at TEXT,
+    source_updated_at TEXT,
+    company_website TEXT
 )
 "####;
 pub const CREATE_JOBS_TABLE: &str = r####"
@@ -107,7 +119,19 @@ CREATE TABLE IF NOT EXISTS jobs (
     posted_at TEXT,
     fetched_at TEXT,
     language TEXT,
-    raw TEXT
+    raw TEXT,
+    team TEXT,
+    apply_url TEXT,
+    commitment TEXT,
+    workplace_type TEXT,
+    locations TEXT,
+    lat REAL,
+    lon REAL,
+    experience TEXT,
+    application_deadline TEXT,
+    source_created_at TEXT,
+    source_updated_at TEXT,
+    company_website TEXT
 )
 "####;
 pub const CREATE_TABLE_TEMPLATE: &str =
@@ -131,7 +155,11 @@ BEGIN
         NEW.salary_summary, NEW.salary_min, NEW.salary_max,
         NEW.employment_type, NEW.department, NEW.requisition_id,
         NEW.description, NEW.posted_at,
-        NEW.fetched_at, NEW.language, NEW.raw
+        NEW.fetched_at, NEW.language, NEW.raw,
+        NEW.team, NEW.apply_url, NEW.commitment, NEW.workplace_type,
+        NEW.locations, NEW.lat, NEW.lon, NEW.experience,
+        NEW.application_deadline, NEW.source_created_at,
+        NEW.source_updated_at, NEW.company_website
     );
 END;
 "####;
@@ -150,7 +178,11 @@ BEGIN
            NEW.salary_summary, NEW.salary_min, NEW.salary_max,
            NEW.employment_type, NEW.department, NEW.requisition_id,
            NEW.description, NEW.posted_at,
-           NEW.fetched_at, NEW.language, NEW.raw
+           NEW.fetched_at, NEW.language, NEW.raw,
+           NEW.team, NEW.apply_url, NEW.commitment, NEW.workplace_type,
+           NEW.locations, NEW.lat, NEW.lon, NEW.experience,
+           NEW.application_deadline, NEW.source_created_at,
+           NEW.source_updated_at, NEW.company_website
     WHERE NEW.posted_at IS NOT NULL AND NEW.posted_at >= replace(datetime('now', '-24 hours'), ' ', 'T');
 END;
 "####;
@@ -789,6 +821,12 @@ pub const DELETE_JOBS_RECENT_STALE: &str = r####"DELETE FROM jobs_recent WHERE p
 pub const DELETE_UNWATCHED_COMPANIES: &str = r####"DELETE FROM companies WHERE (ats, slug) NOT IN (SELECT ats, company_slug FROM watchlists)"####;
 pub const DELETE_WATCHLIST: &str =
     r####"DELETE FROM watchlists WHERE ats = ? AND company_slug = ?"####;
+pub const DROP_TRIGGER_JOBS_DELETE_RECENT: &str =
+    r####"DROP TRIGGER IF EXISTS trg_jobs_after_delete"####;
+pub const DROP_TRIGGER_JOBS_INSERT_RECENT: &str =
+    r####"DROP TRIGGER IF EXISTS trg_jobs_after_insert"####;
+pub const DROP_TRIGGER_JOBS_UPDATE_RECENT: &str =
+    r####"DROP TRIGGER IF EXISTS trg_jobs_after_update"####;
 pub const DROP_JOBS_RECENT_TABLE: &str = r####"DROP TABLE IF EXISTS jobs_recent"####;
 pub const DROP_JOBS_TABLE: &str = r####"DROP TABLE IF EXISTS jobs"####;
 pub const ENTRY_LEVEL_MATCH: &str = r####"

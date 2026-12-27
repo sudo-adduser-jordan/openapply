@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use futures_util::stream::{self, StreamExt};
 use regex::Regex;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -18,6 +19,9 @@ const PAGE_SIZE: usize = 100;
 const MAX_CONCURRENCY: usize = 8;
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: f64 = 1.5;
+const RESULT_WINDOW: usize = 9_900;
+const PARTITION_FIELDS: &[&str] = &["category", "state", "country", "city"];
+const USER_AGENT: &str = "Mozilla/5.0 (compatible; ats-scrapers/1.0)";
 
 #[derive(Debug, Clone, Copy)]
 pub struct PhenomCollector;
@@ -31,48 +35,69 @@ impl Collector for PhenomCollector {
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
         let config = resolve_config(ctx)?;
         let csrf = init_session(ctx, &config).await?;
-        let first = search(ctx, &config, csrf.as_deref(), 0).await?;
-        let jobs_first = extract_jobs(&first);
-        let total = extract_total(&first);
-
         let mut seen: HashSet<String> = HashSet::new();
         let mut all_jobs = Vec::new();
-        absorb_items(&jobs_first, &config, &mut seen, &mut all_jobs);
+        collect_query(
+            &ctx.client,
+            &config,
+            csrf.as_deref(),
+            Map::new(),
+            &mut seen,
+            &mut all_jobs,
+        )
+        .await?;
+        Ok(all_jobs)
+    }
 
-        let Some(total) = total else {
-            return Ok(all_jobs);
+    async fn get_description(&self, ctx: &CollectorContext, job: &Job) -> Result<Option<String>> {
+        if job
+            .description
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
+        {
+            let config = resolve_config(ctx)?;
+            let csrf = init_session(ctx, &config).await?;
+            if let Some(id) = job.ats_id.as_deref() {
+                if let Some(description) =
+                    fetch_posting_description(&ctx.client, &config, csrf.as_deref(), id).await?
+                {
+                    return Ok(Some(description));
+                }
+            }
+            return Ok(job.description.clone());
+        }
+        let config = resolve_config(ctx)?;
+        let csrf = init_session(ctx, &config).await?;
+        let Some(id) = job.ats_id.as_deref().filter(|value| !value.is_empty()) else {
+            return Ok(None);
         };
-        if total == 0 || total <= jobs_first.len() {
-            return Ok(all_jobs);
-        }
+        Ok(fetch_posting_description(&ctx.client, &config, csrf.as_deref(), id).await?)
+    }
 
-        let mut offsets = Vec::new();
-        let mut offset = jobs_first.len();
-        while offset < total {
-            offsets.push(offset);
-            offset += PAGE_SIZE;
+    async fn enrich_descriptions(&self, ctx: &CollectorContext, jobs: &mut Vec<Job>) -> Result<()> {
+        if jobs.is_empty() {
+            return Ok(());
         }
-
-        let client = ctx.client.clone();
-        let results: Vec<Result<Vec<Value>>> = stream::iter(offsets)
-            .map(|offset| {
-                let client = client.clone();
+        let config = resolve_config(ctx)?;
+        let csrf = init_session(ctx, &config).await?;
+        for chunk in jobs.chunks_mut(MAX_CONCURRENCY) {
+            let futures = chunk.iter_mut().map(|job| {
                 let config = config.clone();
                 let csrf = csrf.clone();
+                let client = ctx.client.clone();
                 async move {
-                    let payload = search_inner(&client, &config, csrf.as_deref(), offset).await?;
-                    Ok(extract_jobs(&payload))
+                    if let Some(id) = job.ats_id.as_deref() {
+                        if let Ok(Some(description)) =
+                            fetch_posting_description(&client, &config, csrf.as_deref(), id).await
+                        {
+                            job.description = Some(description);
+                        }
+                    }
                 }
-            })
-            .buffer_unordered(MAX_CONCURRENCY)
-            .collect()
-            .await;
-
-        for result in results {
-            let items = result?;
-            absorb_items(&items, &config, &mut seen, &mut all_jobs);
+            });
+            futures_util::future::join_all(futures).await;
         }
-        Ok(all_jobs)
+        Ok(())
     }
 }
 
@@ -105,14 +130,38 @@ fn resolve_config(ctx: &CollectorContext) -> Result<PhenomConfig> {
         )));
     }
     let base_url = slug.trim_end_matches('/').to_string();
-    let company_name = url::Url::parse(&base_url)
-        .ok()
+    let parsed = url::Url::parse(&base_url).ok();
+    let company_name = parsed
+        .as_ref()
         .and_then(|url| url.host_str().map(|host| host.to_string()))
         .unwrap_or_else(|| base_url.clone());
+    let mut country = "us".to_string();
+    let mut locale = "en_us".to_string();
+    if let Some(url) = &parsed {
+        let path = url.path();
+        let segments: Vec<&str> = path
+            .trim_matches('/')
+            .split('/')
+            .filter(|segment| !segment.is_empty())
+            .collect();
+        if segments.len() >= 2 {
+            let first = segments[0].to_lowercase();
+            let second = segments[1].to_lowercase();
+            let is_alpha = |value: &str, min: usize, max: usize| {
+                value.len() >= min
+                    && value.len() <= max
+                    && value.chars().all(|ch| ch.is_ascii_alphabetic())
+            };
+            if is_alpha(&first, 2, 6) && is_alpha(&second, 2, 2) {
+                country = first;
+                locale = format!("{second}_{country}");
+            }
+        }
+    }
     Ok(PhenomConfig {
         base_url,
-        locale: "en_us".to_string(),
-        country: "us".to_string(),
+        locale,
+        country,
         company_name,
     })
 }
@@ -131,7 +180,7 @@ fn csrf_regex() -> &'static Regex {
 
 fn base_headers() -> HeaderMap {
     header_map(&[
-        ("User-Agent", "Mozilla/5.0"),
+        ("User-Agent", USER_AGENT),
         ("Accept", "text/html,application/xhtml+xml,*/*;q=0.8"),
         ("Accept-Language", "en-US,en;q=0.9"),
     ])
@@ -186,20 +235,12 @@ async fn init_session(ctx: &CollectorContext, config: &PhenomConfig) -> Result<O
     Ok(None)
 }
 
-async fn search(
-    ctx: &CollectorContext,
-    config: &PhenomConfig,
-    csrf: Option<&str>,
-    start: usize,
-) -> Result<Value> {
-    search_inner(&ctx.client, config, csrf, start).await
-}
-
 async fn search_inner(
     client: &crate::http::HttpClient,
     config: &PhenomConfig,
     csrf: Option<&str>,
     start: usize,
+    selected: &Map<String, Value>,
 ) -> Result<Value> {
     let payload = json!({
         "lang": config.locale,
@@ -228,7 +269,7 @@ async fn search_inner(
         "siteType": "external",
         "keywords": "",
         "global": true,
-        "selected_fields": {},
+        "selected_fields": selected,
         "locationData": {},
     });
 
@@ -238,7 +279,7 @@ async fn search_inner(
         ("Accept", "*/*"),
         ("Origin", config.base_url.as_str()),
         ("Referer", referer.as_str()),
-        ("User-Agent", "Mozilla/5.0"),
+        ("User-Agent", USER_AGENT),
     ]);
     if let Some(token) = csrf {
         if let Ok(value) = HeaderValue::from_str(token) {
@@ -272,6 +313,167 @@ async fn search_inner(
             config.base_url
         ))
     })
+}
+
+fn partition(
+    payload: &Value,
+    selected: &Map<String, Value>,
+    total: usize,
+) -> Option<(String, Vec<String>)> {
+    let aggregations = payload
+        .get("refineSearch")
+        .and_then(|value| value.get("data"))
+        .and_then(|value| value.get("aggregations"))
+        .and_then(Value::as_array)?;
+    let mut counts: std::collections::HashMap<String, Map<String, Value>> =
+        std::collections::HashMap::new();
+    for aggregation in aggregations {
+        let Some(object) = aggregation.as_object() else {
+            continue;
+        };
+        let field = object.get("field").and_then(Value::as_str).unwrap_or("");
+        if let Some(values) = object.get("value").and_then(Value::as_object) {
+            counts.insert(field.to_string(), values.clone());
+        }
+    }
+    for field in PARTITION_FIELDS {
+        if selected.contains_key(*field) {
+            continue;
+        }
+        let Some(values) = counts.get(*field) else {
+            continue;
+        };
+        if values.len() < 2 {
+            continue;
+        }
+        let covered: i64 = values.values().filter_map(|value| value.as_i64()).sum();
+        if covered >= total as i64 {
+            return Some(((*field).to_string(), values.keys().cloned().collect()));
+        }
+    }
+    None
+}
+
+fn collect_query<'a>(
+    client: &'a crate::http::HttpClient,
+    config: &'a PhenomConfig,
+    csrf: Option<&'a str>,
+    selected: Map<String, Value>,
+    seen: &'a mut HashSet<String>,
+    all_jobs: &'a mut Vec<Job>,
+) -> BoxFuture<'a, Result<()>> {
+    Box::pin(async move {
+        let first = search_inner(client, config, csrf, 0, &selected).await?;
+        let jobs_first = extract_jobs(&first);
+        let total = extract_total(&first);
+        absorb_items(&jobs_first, config, seen, all_jobs);
+        let Some(total) = total else {
+            return Ok(());
+        };
+        if total == 0 || total <= jobs_first.len() {
+            return Ok(());
+        }
+        if total > RESULT_WINDOW {
+            if let Some((field, values)) = partition(&first, &selected, total) {
+                for value in values {
+                    let mut child = selected.clone();
+                    child.insert(field.clone(), json!([value]));
+                    collect_query(client, config, csrf, child, seen, all_jobs).await?;
+                }
+                return Ok(());
+            }
+        }
+        let mut offsets = Vec::new();
+        let mut offset = jobs_first.len();
+        let limit = total.min(RESULT_WINDOW);
+        while offset < limit {
+            offsets.push(offset);
+            offset += PAGE_SIZE;
+        }
+        let results: Vec<Result<Vec<Value>>> = stream::iter(offsets)
+            .map(|offset| {
+                let selected = selected.clone();
+                async move {
+                    let payload = search_inner(client, config, csrf, offset, &selected).await?;
+                    Ok(extract_jobs(&payload))
+                }
+            })
+            .buffer_unordered(MAX_CONCURRENCY)
+            .collect()
+            .await;
+        for result in results {
+            let items = result?;
+            absorb_items(&items, config, seen, all_jobs);
+        }
+        Ok(())
+    })
+}
+
+async fn fetch_posting_description(
+    client: &crate::http::HttpClient,
+    config: &PhenomConfig,
+    csrf: Option<&str>,
+    job_id: &str,
+) -> Result<Option<String>> {
+    let payload = json!({
+        "lang": config.locale,
+        "deviceType": "desktop",
+        "country": config.country,
+        "pageName": "job",
+        "ddoKey": "jobDetail",
+        "jobId": job_id,
+    });
+    let referer = format!(
+        "{}/{}/job/{}",
+        config.base_url,
+        config.country,
+        config.locale.split('_').next().unwrap_or("en")
+    );
+    let mut headers = header_map(&[
+        ("Content-Type", "application/json"),
+        ("Accept", "*/*"),
+        ("Origin", config.base_url.as_str()),
+        ("Referer", referer.as_str()),
+        ("User-Agent", USER_AGENT),
+    ]);
+    if let Some(token) = csrf {
+        if let Ok(value) = HeaderValue::from_str(token) {
+            headers.insert(HeaderName::from_static("x-csrf-token"), value);
+        }
+    }
+    let response = client
+        .request(
+            Method::POST,
+            &format!("{}/widgets", config.base_url),
+            RequestOptions {
+                headers,
+                json: Some(payload),
+                max_retries: MAX_RETRIES,
+                retry_base_delay: RETRY_BASE_DELAY,
+                ..Default::default()
+            },
+        )
+        .await?;
+    let body: Value = response.json().await.map_err(|error| {
+        AppError::collector(format!("Phenom posting returned malformed JSON: {error}"))
+    })?;
+    let posting = body
+        .get("jobDetail")
+        .and_then(|value| value.get("data"))
+        .and_then(|value| value.get("job"))
+        .and_then(Value::as_object);
+    let Some(posting) = posting else {
+        return Ok(None);
+    };
+    let matches = match posting.get("jobId") {
+        Some(Value::String(value)) => value == job_id,
+        Some(Value::Number(value)) => value.to_string() == job_id,
+        _ => false,
+    };
+    if !matches {
+        return Ok(None);
+    }
+    Ok(clean_description(posting.get("description")))
 }
 
 fn extract_jobs(payload: &Value) -> Vec<Value> {
@@ -537,9 +739,33 @@ fn parse_job(item: &Map<String, Value>, config: &PhenomConfig) -> Option<Job> {
         item,
         &["description", "descriptionTeaser"],
     ));
-    let posted_at = first_truthy_value(item, &["postedDate", "dateCreated", "createdAt"])
+    let created = first_truthy_value(item, &["dateCreated", "createdAt"])
         .and_then(Value::as_str)
         .and_then(|value| parse_iso_datetime(Some(value)));
+    let posted = item
+        .get("postedDate")
+        .and_then(Value::as_str)
+        .and_then(|value| parse_iso_datetime(Some(value)));
+    let posted_at = match (posted, created.as_deref()) {
+        (Some(posted), Some(created)) => {
+            let too_old = chrono::DateTime::parse_from_rfc3339(&created)
+                .ok()
+                .zip(chrono::DateTime::parse_from_rfc3339(&posted).ok())
+                .map(|(created, posted)| {
+                    (created.with_timezone(&chrono::Utc) - posted.with_timezone(&chrono::Utc))
+                        .num_days()
+                        > 90
+                })
+                .unwrap_or(false);
+            if too_old {
+                None
+            } else {
+                Some(posted)
+            }
+        }
+        (Some(posted), None) => Some(posted),
+        _ => created,
+    };
 
     let location = format_location(item);
 

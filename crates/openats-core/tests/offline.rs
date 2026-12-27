@@ -65,6 +65,18 @@ fn tenant_scoped_global_ids_do_not_collide_across_boards() {
         Some("7".to_string()),
     );
     assert_eq!(taleo.global_id, "taleo:phf.tbe.taleo.net/ACME:7");
+
+    let recruiterflow = Job::new(
+        "https://recruiterflow.com/acme/jobs/123",
+        "Engineer",
+        "Acme",
+        AtsType::Recruiterflow,
+        Some("123".to_string()),
+    );
+    assert_eq!(
+        recruiterflow.global_id,
+        "recruiterflow:recruiterflow.com/acme:123"
+    );
 }
 
 #[test]
@@ -114,6 +126,21 @@ fn database_roundtrip_and_parquet_export() {
     job.posted_at = Some(openats_core::models::now_iso());
     job.description = Some("Long description".to_string());
     job.raw = Some(serde_json::json!({"source": "test"}));
+    job.team = Some("Platform".to_string());
+    job.apply_url = Some("https://example.test/apply".to_string());
+    job.commitment = Some("Full-time".to_string());
+    job.workplace_type = Some("remote".to_string());
+    job.locations = Some(vec![
+        "Berlin, Germany".to_string(),
+        "Paris, France".to_string(),
+    ]);
+    job.lat = Some(52.52);
+    job.lon = Some(13.405);
+    job.experience = Some("3".to_string());
+    job.application_deadline = Some("2027-01-01T00:00:00Z".to_string());
+    job.source_created_at = Some("2026-12-01T00:00:00Z".to_string());
+    job.source_updated_at = Some("2026-12-02T00:00:00Z".to_string());
+    job.company_website = Some("https://acme.test".to_string());
     normalize_job(&mut job);
     db.insert_jobs(&[job.clone()]).unwrap();
     assert_eq!(db.read_jobs().unwrap().len(), 1);
@@ -123,6 +150,30 @@ fn database_roundtrip_and_parquet_export() {
     assert_eq!(summaries[0].global_id, job.global_id);
     assert_eq!(summaries[0].description, None);
     assert_eq!(summaries[0].raw, None);
+    assert_eq!(summaries[0].team.as_deref(), Some("Platform"));
+    assert_eq!(
+        summaries[0].locations,
+        Some(vec![
+            "Berlin, Germany".to_string(),
+            "Paris, France".to_string()
+        ])
+    );
+    assert_eq!(summaries[0].lat, Some(52.52));
+    assert_eq!(
+        summaries[0].company_website.as_deref(),
+        Some("https://acme.test")
+    );
+
+    let read_back = db.read_jobs().unwrap();
+    assert_eq!(
+        read_back[0].apply_url.as_deref(),
+        Some("https://example.test/apply")
+    );
+    assert_eq!(read_back[0].workplace_type.as_deref(), Some("remote"));
+    assert_eq!(
+        read_back[0].application_deadline.as_deref(),
+        Some("2027-01-01T00:00:00Z")
+    );
 
     let parquet_dir = dir.path().join("parquet");
     let rows = db.dump_jobs_recent(&parquet_dir).unwrap();
@@ -132,6 +183,13 @@ fn database_roundtrip_and_parquet_export() {
     let parsed = openats_core::parquet_io::jobs_from_parquet(&bytes).unwrap();
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].global_id, job.global_id);
+    assert_eq!(parsed[0].team.as_deref(), Some("Platform"));
+    assert_eq!(parsed[0].lon, Some(13.405));
+    assert_eq!(parsed[0].experience.as_deref(), Some("3"));
+    assert_eq!(
+        parsed[0].source_updated_at.as_deref(),
+        Some("2026-12-02T00:00:00Z")
+    );
 }
 
 #[test]

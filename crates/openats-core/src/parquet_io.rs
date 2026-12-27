@@ -8,6 +8,8 @@ use arrow::util::display::array_value_to_string;
 use bytes::Bytes;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use parquet::arrow::ArrowWriter;
+use parquet::basic::Compression;
+use parquet::file::properties::WriterProperties;
 
 use crate::error::{AppError, Result};
 use crate::models::{AtsType, Job};
@@ -36,6 +38,18 @@ pub const JOB_COLUMNS: &[&str] = &[
     "fetched_at",
     "language",
     "raw",
+    "team",
+    "apply_url",
+    "commitment",
+    "workplace_type",
+    "locations",
+    "lat",
+    "lon",
+    "experience",
+    "application_deadline",
+    "source_created_at",
+    "source_updated_at",
+    "company_website",
 ];
 
 pub fn read_parquet_rows(data: &[u8]) -> Result<(Vec<String>, Vec<Vec<Option<String>>>)> {
@@ -96,6 +110,21 @@ pub fn job_column_value(job: &Job, column: &str) -> Option<String> {
         "fetched_at" => job.fetched_at.clone(),
         "language" => job.language.clone(),
         "raw" => job.raw.as_ref().map(|value| value.to_string()),
+        "team" => job.team.clone(),
+        "apply_url" => job.apply_url.clone(),
+        "commitment" => job.commitment.clone(),
+        "workplace_type" => job.workplace_type.clone(),
+        "locations" => job
+            .locations
+            .as_ref()
+            .and_then(|value| serde_json::to_string(value).ok()),
+        "lat" => job.lat.map(|value| value.to_string()),
+        "lon" => job.lon.map(|value| value.to_string()),
+        "experience" => job.experience.clone(),
+        "application_deadline" => job.application_deadline.clone(),
+        "source_created_at" => job.source_created_at.clone(),
+        "source_updated_at" => job.source_updated_at.clone(),
+        "company_website" => job.company_website.clone(),
         _ => None,
     }
 }
@@ -140,6 +169,18 @@ pub fn jobs_from_parquet(data: &[u8]) -> Result<Vec<Job>> {
             fetched_at: get("fetched_at"),
             language: get("language"),
             raw: get("raw").and_then(|v| serde_json::from_str(&v).ok()),
+            team: get("team"),
+            apply_url: get("apply_url"),
+            commitment: get("commitment"),
+            workplace_type: get("workplace_type"),
+            locations: get("locations").and_then(|v| serde_json::from_str(&v).ok()),
+            lat: get("lat").and_then(|v| v.parse().ok()),
+            lon: get("lon").and_then(|v| v.parse().ok()),
+            experience: get("experience"),
+            application_deadline: get("application_deadline"),
+            source_created_at: get("source_created_at"),
+            source_updated_at: get("source_updated_at"),
+            company_website: get("company_website"),
         };
         if job.global_id.is_empty() {
             job.finalize();
@@ -177,6 +218,18 @@ pub fn write_jobs_parquet(path: &Path, jobs: &[Job]) -> Result<()> {
         Field::new("fetched_at", DataType::Utf8, true),
         Field::new("language", DataType::Utf8, true),
         Field::new("raw", DataType::Utf8, true),
+        Field::new("team", DataType::Utf8, true),
+        Field::new("apply_url", DataType::Utf8, true),
+        Field::new("commitment", DataType::Utf8, true),
+        Field::new("workplace_type", DataType::Utf8, true),
+        Field::new("locations", DataType::Utf8, true),
+        Field::new("lat", DataType::Float64, true),
+        Field::new("lon", DataType::Float64, true),
+        Field::new("experience", DataType::Utf8, true),
+        Field::new("application_deadline", DataType::Utf8, true),
+        Field::new("source_created_at", DataType::Utf8, true),
+        Field::new("source_updated_at", DataType::Utf8, true),
+        Field::new("company_website", DataType::Utf8, true),
     ];
     let schema = Arc::new(Schema::new(fields));
     let string_column = |getter: &dyn Fn(&Job) -> Option<String>| -> ArrayRef {
@@ -214,11 +267,34 @@ pub fn write_jobs_parquet(path: &Path, jobs: &[Job]) -> Result<()> {
         string_column(&|job| job.fetched_at.clone()),
         string_column(&|job| job.language.clone()),
         string_column(&|job| job.raw.as_ref().map(|value| value.to_string())),
+        string_column(&|job| job.team.clone()),
+        string_column(&|job| job.apply_url.clone()),
+        string_column(&|job| job.commitment.clone()),
+        string_column(&|job| job.workplace_type.clone()),
+        string_column(&|job| {
+            job.locations
+                .as_ref()
+                .and_then(|value| serde_json::to_string(value).ok())
+        }),
+        Arc::new(Float64Array::from(
+            jobs.iter().map(|job| job.lat).collect::<Vec<_>>(),
+        )),
+        Arc::new(Float64Array::from(
+            jobs.iter().map(|job| job.lon).collect::<Vec<_>>(),
+        )),
+        string_column(&|job| job.experience.clone()),
+        string_column(&|job| job.application_deadline.clone()),
+        string_column(&|job| job.source_created_at.clone()),
+        string_column(&|job| job.source_updated_at.clone()),
+        string_column(&|job| job.company_website.clone()),
     ];
     let batch = RecordBatch::try_new(schema.clone(), columns)
         .map_err(|error| AppError::Other(error.to_string()))?;
     let file = std::fs::File::create(path)?;
-    let mut writer = ArrowWriter::try_new(file, schema, None)?;
+    let properties = WriterProperties::builder()
+        .set_compression(Compression::SNAPPY)
+        .build();
+    let mut writer = ArrowWriter::try_new(file, schema, Some(properties))?;
     writer.write(&batch)?;
     writer.close()?;
     Ok(())
@@ -250,7 +326,10 @@ pub fn write_string_table_parquet(
     let batch = RecordBatch::try_new(schema.clone(), arrays)
         .map_err(|error| AppError::Other(error.to_string()))?;
     let file = std::fs::File::create(path)?;
-    let mut writer = ArrowWriter::try_new(file, schema, None)?;
+    let properties = WriterProperties::builder()
+        .set_compression(Compression::SNAPPY)
+        .build();
+    let mut writer = ArrowWriter::try_new(file, schema, Some(properties))?;
     writer.write(&batch)?;
     writer.close()?;
     Ok(())

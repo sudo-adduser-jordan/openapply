@@ -337,9 +337,29 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
         .get("id")
         .and_then(|value| value_to_string(Some(value)))
         .unwrap_or_default();
-    let location = item
+    let primary_location = item
         .get("location")
         .and_then(|value| value_to_string(Some(value)));
+    let mut locations: Vec<String> = Vec::new();
+    if let Some(primary) = &primary_location {
+        if !primary.trim().is_empty() {
+            locations.push(primary.clone());
+        }
+    }
+    if let Some(secondary) = item.get("secondaryLocations").and_then(Value::as_array) {
+        for entry in secondary {
+            if let Some(place) = entry
+                .as_object()
+                .and_then(|object| object.get("location"))
+                .and_then(|value| value_to_string(Some(value)))
+            {
+                if !locations.iter().any(|existing| existing == &place) {
+                    locations.push(place);
+                }
+            }
+        }
+    }
+    let location = primary_location;
     let department = item
         .get("department")
         .and_then(Value::as_str)
@@ -354,10 +374,23 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
         Some(ats_id),
     );
     job.location = location;
+    if !locations.is_empty() {
+        job.locations = Some(locations);
+    }
     job.is_remote = is_remote;
     job.description = description;
     job.employment_type = employment_type;
     job.department = department;
+    job.team = item.get("team").and_then(Value::as_str).map(str::to_string);
+    job.apply_url = item
+        .get("applyUrl")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    job.workplace_type = item
+        .get("workplaceType")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     job.salary_currency = salary_currency;
     job.salary_period = salary_period;
     job.salary_summary = summary;

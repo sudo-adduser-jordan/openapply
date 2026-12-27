@@ -3,8 +3,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures_util::future::join_all;
-use serde_json::{json, Map, Value};
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use futures_util::future::{join_all, BoxFuture};
+use serde_json::{Map, Value};
 use tokio::sync::Semaphore;
 
 use crate::collectors::helpers::parse_iso_datetime;
@@ -14,11 +15,16 @@ use crate::models::{AtsType, Job};
 
 const API_URL: &str = "https://jobsearch.api.jobtechdev.se/search";
 const PAGE_SIZE: i64 = 100;
+#[allow(dead_code)]
 const PAGINATION_CAP: i64 = 10_000;
+const MAX_OFFSET: i64 = 2_000;
+const WINDOW_CAP: i64 = MAX_OFFSET + PAGE_SIZE;
+const MAX_DATE_WINDOWS: usize = 1_000;
 const MAX_CONCURRENCY: usize = 8;
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: f64 = 1.5;
 
+#[allow(dead_code)]
 const SWEDEN_REGIONS: &[&str] = &[
     "CifL_Rzy_Mku",
     "zdoY_6u5_Krt",
@@ -61,6 +67,7 @@ const EMP_TYPE_MAP: &[(&str, &str)] = &[
 struct FetchState {
     seen: HashSet<String>,
     jobs: Vec<Job>,
+    windows: usize,
 }
 
 struct RunCtx<'a> {
@@ -92,53 +99,133 @@ impl Collector for ArbetsformedlingenCollector {
             sem: &sem,
             state: &state,
         };
-
-        let seed = self
+        let newest = self
             .fetch_page(
                 &run,
-                &qs(&[("limit", "0"), ("stats", "region"), ("stats.limit", "30")]),
+                &[
+                    ("limit".to_string(), "1".to_string()),
+                    ("sort".to_string(), "pubdate-desc".to_string()),
+                ],
             )
             .await?;
-
-        let mut regions: Vec<String> = Vec::new();
-        if let Some(stats) = seed.get("stats").and_then(Value::as_array) {
-            if let Some(first) = stats.first().and_then(Value::as_object) {
-                if let Some(values) = first.get("values").and_then(Value::as_array) {
-                    for value in values {
-                        if let Some(obj) = value.as_object() {
-                            if let Some(concept_id) = obj.get("concept_id") {
-                                if is_truthy(concept_id) {
-                                    if let Some(code) = scalar_repr(concept_id) {
-                                        regions.push(code);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        if total_value(&newest) == 0 {
+            return Ok(Vec::new());
         }
-        if regions.is_empty() {
-            regions = SWEDEN_REGIONS
-                .iter()
-                .map(|region| (*region).to_string())
-                .collect();
-        }
-
-        let futures = regions
-            .iter()
-            .map(|region| self.exhaust_region(&run, region));
-        let results = join_all(futures).await;
-        for result in results {
-            result?;
-        }
-
+        let end = publication_date(&newest).ok_or_else(|| {
+            AppError::collector("Arbetsförmedlingen: newest ad has no publication date")
+        })?;
+        let oldest = self
+            .fetch_page(
+                &run,
+                &[
+                    ("limit".to_string(), "1".to_string()),
+                    ("sort".to_string(), "pubdate-asc".to_string()),
+                ],
+            )
+            .await?;
+        let start = publication_date(&oldest).ok_or_else(|| {
+            AppError::collector("Arbetsförmedlingen: oldest ad has no publication date")
+        })?;
+        let end = end + ChronoDuration::seconds(1);
+        self.check_date_filter(&run, end).await?;
+        self.walk_window(&run, start, end).await?;
         let mut guard = state.lock().unwrap();
         Ok(std::mem::take(&mut guard.jobs))
     }
 }
 
 impl ArbetsformedlingenCollector {
+    async fn check_date_filter(&self, run: &RunCtx<'_>, end: DateTime<Utc>) -> Result<()> {
+        let format = |value: DateTime<Utc>| value.format("%Y-%m-%dT%H:%M:%S").to_string();
+        for start in [
+            DateTime::parse_from_rfc3339("1990-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+            end + ChronoDuration::days(365),
+        ] {
+            let params = vec![
+                ("published-after".to_string(), format(start)),
+                (
+                    "published-before".to_string(),
+                    format(start + ChronoDuration::days(1)),
+                ),
+                ("limit".to_string(), "0".to_string()),
+            ];
+            let payload = self.fetch_page(run, &params).await?;
+            if total_value(&payload) > 0 {
+                return Err(AppError::collector(format!(
+                    "Arbetsförmedlingen matched ads in empty date window starting {start}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn walk_window<'a>(
+        &'a self,
+        run: &'a RunCtx<'a>,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            {
+                let mut guard = run.state.lock().unwrap();
+                guard.windows += 1;
+                if guard.windows > MAX_DATE_WINDOWS {
+                    return Err(AppError::collector(
+                        "Arbetsförmedlingen: publication-date walk exceeded window guard",
+                    ));
+                }
+            }
+            let format = |value: DateTime<Utc>| value.format("%Y-%m-%dT%H:%M:%S").to_string();
+            let window = vec![
+                ("published-after".to_string(), format(start)),
+                ("published-before".to_string(), format(end)),
+            ];
+            let mut first_params = window.clone();
+            first_params.push(("limit".to_string(), PAGE_SIZE.to_string()));
+            first_params.push(("offset".to_string(), "0".to_string()));
+            let first = self.fetch_page(run, &first_params).await?;
+            let total = total_value(&first);
+            absorb(run.state, first.get("hits"));
+            if total <= PAGE_SIZE {
+                return Ok(());
+            }
+            if total > WINDOW_CAP {
+                let middle = start + (end - start) / 2;
+                if start < middle && middle < end {
+                    let left = self.walk_window(run, start, middle);
+                    let right = self.walk_window(run, middle, end);
+                    let (left_result, right_result) = futures_util::future::join(left, right).await;
+                    left_result?;
+                    right_result?;
+                    return Ok(());
+                }
+            }
+            let max_total = total.min(WINDOW_CAP);
+            let offsets: Vec<i64> = (PAGE_SIZE..max_total).step_by(PAGE_SIZE as usize).collect();
+            let mut param_sets: Vec<Vec<(String, String)>> = Vec::new();
+            for offset in offsets {
+                let mut params = window.clone();
+                params.push(("limit".to_string(), PAGE_SIZE.to_string()));
+                params.push(("offset".to_string(), offset.to_string()));
+                param_sets.push(params);
+            }
+            let mut results = Vec::new();
+            for chunk in param_sets.chunks(MAX_CONCURRENCY) {
+                let futures = chunk
+                    .iter()
+                    .map(|params| self.fetch_and_absorb(run, params));
+                results.extend(join_all(futures).await);
+            }
+            for result in results {
+                result?;
+            }
+            Ok(())
+        })
+    }
+
+    #[allow(dead_code)]
     async fn exhaust_region(&self, run: &RunCtx<'_>, region: &str) -> Result<()> {
         let first_params = vec![
             ("region".to_string(), region.to_string()),
@@ -179,6 +266,7 @@ impl ArbetsformedlingenCollector {
         Ok(())
     }
 
+    #[allow(dead_code)]
     async fn subdivide_by_occupation(&self, run: &RunCtx<'_>, region: &str) -> Result<()> {
         let stats_params = vec![
             ("region".to_string(), region.to_string()),
@@ -238,6 +326,7 @@ impl ArbetsformedlingenCollector {
         Ok(())
     }
 
+    #[allow(dead_code)]
     async fn occupation_bucket(&self, run: &RunCtx<'_>, region: &str, code: &str) -> Result<()> {
         let first_params = vec![
             ("region".to_string(), region.to_string()),
@@ -312,7 +401,9 @@ impl ArbetsformedlingenCollector {
                 };
             }
             if status == 400 {
-                return Ok(json!({"hits": [], "total": {"value": 0}}));
+                return Err(AppError::collector(format!(
+                    "Arbetsförmedlingen rejected request {params:?}"
+                )));
             }
             if status == 429 || (500..600).contains(&status) {
                 if attempt == MAX_RETRIES {
@@ -347,6 +438,22 @@ impl ArbetsformedlingenCollector {
             last_exc.unwrap_or_default()
         )))
     }
+}
+
+fn publication_date(payload: &Value) -> Option<DateTime<Utc>> {
+    let raw = payload
+        .get("hits")
+        .and_then(Value::as_array)
+        .and_then(|hits| hits.first())
+        .and_then(|hit| hit.get("publication_date"))
+        .and_then(Value::as_str)?
+        .trim();
+    if let Ok(parsed) = DateTime::parse_from_rfc3339(&raw.replace('Z', "+00:00")) {
+        return Some(parsed.with_timezone(&Utc));
+    }
+    chrono::NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S")
+        .ok()
+        .map(|value| value.and_utc())
 }
 
 fn absorb(state: &Mutex<FetchState>, items: Option<&Value>) {
@@ -457,6 +564,20 @@ fn parse_item(item: &Value) -> Option<Job> {
         .map(String::from);
 
     let is_remote = obj.get("remote_work").and_then(Value::as_bool);
+    let apply_url = obj
+        .get("application_details")
+        .and_then(Value::as_object)
+        .and_then(|details| details.get("url"))
+        .and_then(Value::as_str)
+        .filter(|value| value.starts_with("http"))
+        .map(str::to_string);
+    let team = obj
+        .get("employer")
+        .and_then(Value::as_object)
+        .and_then(|employer| employer.get("workplace"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let commitment = hours_label.clone();
 
     let mut raw_map = Map::new();
     for key in [
@@ -507,6 +628,9 @@ fn parse_item(item: &Value) -> Option<Job> {
     job.employment_type = employment_type;
     job.requisition_id = requisition_id;
     job.salary_summary = salary_summary;
+    job.apply_url = apply_url;
+    job.team = team;
+    job.commitment = commitment;
     job.posted_at = posted_at;
     job.raw = raw;
     Some(job)
@@ -566,6 +690,7 @@ fn total_value(value: &Value) -> i64 {
         .unwrap_or(0)
 }
 
+#[allow(dead_code)]
 fn qs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     pairs
         .iter()

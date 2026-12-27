@@ -74,6 +74,35 @@ impl Database {
             }
         }
         connection.execute_batch(schema::CREATE_JOBS_TABLE)?;
+        let existing_job_columns: Vec<String> = connection
+            .prepare(schema::PRAGMA_TABLE_INFO_JOBS)?
+            .query_map([], |row| row.get::<_, String>(1))?
+            .filter_map(std::result::Result::ok)
+            .collect();
+        for (name, definition) in [
+            ("team", "TEXT"),
+            ("apply_url", "TEXT"),
+            ("commitment", "TEXT"),
+            ("workplace_type", "TEXT"),
+            ("locations", "TEXT"),
+            ("lat", "REAL"),
+            ("lon", "REAL"),
+            ("experience", "TEXT"),
+            ("application_deadline", "TEXT"),
+            ("source_created_at", "TEXT"),
+            ("source_updated_at", "TEXT"),
+            ("company_website", "TEXT"),
+        ] {
+            if !existing_job_columns.contains(&name.to_string()) {
+                let _ = connection.execute(
+                    &format!("ALTER TABLE jobs ADD COLUMN {name} {definition}"),
+                    [],
+                );
+            }
+        }
+        let _ = connection.execute_batch(schema::DROP_TRIGGER_JOBS_DELETE_RECENT);
+        let _ = connection.execute_batch(schema::DROP_TRIGGER_JOBS_INSERT_RECENT);
+        let _ = connection.execute_batch(schema::DROP_TRIGGER_JOBS_UPDATE_RECENT);
         let recent_stale = connection
             .prepare(schema::PRAGMA_TABLE_INFO_JOBS_RECENT)
             .ok()
@@ -715,7 +744,9 @@ fn read_job_summaries(connection: &Connection, table: &str) -> Result<Vec<Job>> 
     let sql = format!(
         "SELECT global_id, url, title, company, ats_type, ats_id, location, country_iso, region, \
          is_remote, salary_currency, salary_period, salary_summary, salary_min, salary_max, \
-         employment_type, department, requisition_id, posted_at FROM \"{table}\""
+         employment_type, department, requisition_id, posted_at, team, apply_url, commitment, \
+         workplace_type, locations, lat, lon, experience, application_deadline, \
+         source_created_at, source_updated_at, company_website FROM \"{table}\""
     );
     let mut statement = connection.prepare(&sql)?;
     let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Job> {
@@ -748,6 +779,20 @@ fn read_job_summaries(connection: &Connection, table: &str) -> Result<Vec<Job>> 
             fetched_at: None,
             language: None,
             raw: None,
+            team: row.get(19)?,
+            apply_url: row.get(20)?,
+            commitment: row.get(21)?,
+            workplace_type: row.get(22)?,
+            locations: row
+                .get::<_, Option<String>>(23)?
+                .and_then(|value| serde_json::from_str(&value).ok()),
+            lat: row.get(24)?,
+            lon: row.get(25)?,
+            experience: row.get(26)?,
+            application_deadline: row.get(27)?,
+            source_created_at: row.get(28)?,
+            source_updated_at: row.get(29)?,
+            company_website: row.get(30)?,
         };
         if job.global_id.is_empty() {
             job.finalize();
@@ -807,6 +852,20 @@ fn read_jobs(
             fetched_at: row.get(20)?,
             language: row.get(21)?,
             raw: raw.and_then(|value| serde_json::from_str::<Value>(&value).ok()),
+            team: row.get(23)?,
+            apply_url: row.get(24)?,
+            commitment: row.get(25)?,
+            workplace_type: row.get(26)?,
+            locations: row
+                .get::<_, Option<String>>(27)?
+                .and_then(|value| serde_json::from_str(&value).ok()),
+            lat: row.get(28)?,
+            lon: row.get(29)?,
+            experience: row.get(30)?,
+            application_deadline: row.get(31)?,
+            source_created_at: row.get(32)?,
+            source_updated_at: row.get(33)?,
+            company_website: row.get(34)?,
         };
         if job.global_id.is_empty() {
             job.finalize();
@@ -859,6 +918,18 @@ impl TryFrom<HashMap<String, Option<String>>> for Job {
             fetched_at: get("fetched_at"),
             language: get("language"),
             raw: get("raw").and_then(|value| serde_json::from_str(&value).ok()),
+            team: get("team"),
+            apply_url: get("apply_url"),
+            commitment: get("commitment"),
+            workplace_type: get("workplace_type"),
+            locations: get("locations").and_then(|value| serde_json::from_str(&value).ok()),
+            lat: get("lat").and_then(|value| value.parse().ok()),
+            lon: get("lon").and_then(|value| value.parse().ok()),
+            experience: get("experience"),
+            application_deadline: get("application_deadline"),
+            source_created_at: get("source_created_at"),
+            source_updated_at: get("source_updated_at"),
+            company_website: get("company_website"),
         };
         if job.global_id.is_empty() {
             job.finalize();

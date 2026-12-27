@@ -7,7 +7,8 @@ use serde_json::Value;
 use crate::collectors::browser;
 use crate::collectors::helpers::strip_html;
 use crate::collectors::{Collector, CollectorContext};
-use crate::error::{AppError, Result};
+use crate::error::Result;
+use crate::http::{header_map, RequestOptions};
 use crate::models::{now_iso, AtsType, Job};
 
 pub const BASE_URL: &str = "https://www.tesla.com";
@@ -33,63 +34,103 @@ impl Collector for TeslaCollector {
         AtsType::Tesla
     }
 
-    async fn fetch(&self, _ctx: &CollectorContext) -> Result<Vec<Job>> {
+    async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
+        let url = format!("{BASE_URL}{STATE_ENDPOINT}");
+        if let Ok(response) = ctx
+            .client
+            .request(
+                reqwest::Method::GET,
+                &url,
+                RequestOptions {
+                    headers: tesla_headers(),
+                    max_retries: 1,
+                    params: Vec::new(),
+                    ..Default::default()
+                },
+            )
+            .await
+        {
+            if response.status().as_u16() == 200 {
+                if let Ok(payload) = response.json::<Value>().await {
+                    let jobs = parse_payload(&payload);
+                    if !jobs.is_empty() {
+                        return Ok(jobs);
+                    }
+                }
+            }
+        }
         if !browser::cloak_is_enabled() {
             browser::cloak_warn_disabled("Tesla");
             return Ok(Vec::new());
         }
         browser::require_browser_transport("Tesla")?;
-        Err(AppError::collector(
+        Err(crate::error::AppError::collector(
             "Tesla: browser transport did not initialize.",
         ))
     }
 
-    async fn get_description(&self, _ctx: &CollectorContext, job: &Job) -> Result<Option<String>> {
+    async fn get_description(&self, ctx: &CollectorContext, job: &Job) -> Result<Option<String>> {
         if let Some(description) = &job.description {
             if !description.is_empty() {
                 return Ok(Some(description.clone()));
             }
         }
-        let has_id = job
-            .ats_id
-            .as_deref()
-            .map(|id| !id.is_empty())
-            .unwrap_or(false);
-        if !has_id || !browser::cloak_is_enabled() {
+        let Some(job_id) = job.ats_id.as_deref().filter(|id| !id.is_empty()) else {
+            return Ok(None);
+        };
+        let url = format!(
+            "{BASE_URL}{}",
+            JOB_DETAIL_ENDPOINT.replace("{job_id}", job_id)
+        );
+        if let Ok(response) = ctx
+            .client
+            .request(
+                reqwest::Method::GET,
+                &url,
+                RequestOptions {
+                    headers: tesla_headers(),
+                    max_retries: 1,
+                    ..Default::default()
+                },
+            )
+            .await
+        {
+            if response.status().as_u16() == 200 {
+                if let Ok(payload) = response.json::<Value>().await {
+                    let detail = payload
+                        .get("data")
+                        .and_then(Value::as_object)
+                        .map(|data| Value::Object(data.clone()))
+                        .unwrap_or(payload);
+                    let description = format_description(&detail);
+                    if !description.is_empty() {
+                        return Ok(Some(description));
+                    }
+                }
+            }
+        }
+        if !browser::cloak_is_enabled() {
             return Ok(None);
         }
         browser::require_browser_transport("Tesla")?;
-        Err(AppError::collector(
+        Err(crate::error::AppError::collector(
             "Tesla: browser transport did not initialize.",
         ))
     }
 
-    async fn enrich_descriptions(
-        &self,
-        _ctx: &CollectorContext,
-        jobs: &mut Vec<Job>,
-    ) -> Result<()> {
-        let needs_detail = jobs.iter().any(|job| {
-            job.description
-                .as_deref()
-                .map(|description| description.is_empty())
-                .unwrap_or(true)
-                && job
-                    .ats_id
-                    .as_deref()
-                    .map(|id| !id.is_empty())
-                    .unwrap_or(false)
-        });
-        if !needs_detail {
-            return Ok(());
+    async fn enrich_descriptions(&self, ctx: &CollectorContext, jobs: &mut Vec<Job>) -> Result<()> {
+        for chunk in jobs.chunks_mut(4) {
+            let futures = chunk.iter_mut().map(|job| {
+                let ctx = ctx.clone();
+                async move {
+                    if let Ok(Some(description)) = self.get_description(&ctx, job).await {
+                        job.description = Some(description);
+                    }
+                }
+            });
+            futures_util::future::join_all(futures).await;
         }
-        if !browser::cloak_is_enabled() {
-            return Ok(());
-        }
-        browser::require_browser_transport("Tesla")?;
-        Err(AppError::collector(
-            "Tesla: browser transport did not initialize.",
-        ))
+        Ok(())
     }
 }
 
@@ -109,6 +150,18 @@ impl TeslaCollector {
     pub fn detail_department(detail: &Value) -> Option<String> {
         detail_department(detail)
     }
+}
+
+fn tesla_headers() -> reqwest::header::HeaderMap {
+    header_map(&[
+        (
+            "User-Agent",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+        ),
+        ("Accept", "application/json, text/plain, */*"),
+        ("Referer", "https://www.tesla.com/careers/search/"),
+        ("Origin", "https://www.tesla.com"),
+    ])
 }
 
 fn truthy_json_string(value: Option<&Value>) -> Option<String> {

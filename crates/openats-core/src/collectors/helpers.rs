@@ -178,3 +178,216 @@ pub fn slugify(text: &str) -> String {
         .collect::<Vec<_>>()
         .join("-")
 }
+
+pub fn find_job_posting_json(html_text: &str) -> Option<Value> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let regex = RE.get_or_init(|| {
+        Regex::new(r#"(?is)<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>"#)
+            .unwrap()
+    });
+    for captures in regex.captures_iter(html_text) {
+        let raw = captures.get(1).map(|value| value.as_str()).unwrap_or("");
+        let Ok(payload) = serde_json::from_str::<Value>(raw) else {
+            continue;
+        };
+        let nodes: Vec<&Value> = match &payload {
+            Value::Object(map) => match map.get("@graph") {
+                Some(Value::Array(arr)) => arr.iter().collect(),
+                Some(other) => vec![other],
+                None => vec![&payload],
+            },
+            Value::Array(arr) => arr.iter().collect(),
+            _ => vec![&payload],
+        };
+        for node in nodes {
+            let Some(object) = node.as_object() else {
+                continue;
+            };
+            let is_posting = match object.get("@type") {
+                Some(Value::String(kind)) => kind == "JobPosting",
+                Some(Value::Array(kinds)) => {
+                    kinds.iter().any(|kind| kind.as_str() == Some("JobPosting"))
+                }
+                _ => false,
+            };
+            if is_posting {
+                return Some(node.clone());
+            }
+        }
+    }
+    None
+}
+
+fn json_number(value: Option<&Value>) -> Option<f64> {
+    match value? {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+fn json_salary_period(value: Option<&Value>) -> Option<String> {
+    let raw = value?.as_str()?.trim().to_lowercase();
+    match raw.as_str() {
+        "hour" | "hourly" => Some("HOUR".to_string()),
+        "day" | "daily" => Some("DAY".to_string()),
+        "week" | "weekly" => Some("WEEK".to_string()),
+        "month" | "monthly" => Some("MONTH".to_string()),
+        "year" | "yearly" | "annual" | "annually" => Some("YEAR".to_string()),
+        _ => None,
+    }
+}
+
+pub fn apply_job_posting_json(
+    job: &mut crate::models::Job,
+    posting: &Value,
+    include_description: bool,
+) {
+    use crate::models::EmploymentType;
+    let Some(object) = posting.as_object() else {
+        return;
+    };
+    if include_description {
+        if let Some(description) = object.get("description").and_then(Value::as_str) {
+            let cleaned = strip_html(description);
+            let trimmed = cleaned.trim();
+            if !trimmed.is_empty() {
+                job.description = Some(truncate_chars(trimmed, 25_000));
+            }
+        }
+    }
+    if let Some(name) = object
+        .get("hiringOrganization")
+        .and_then(Value::as_object)
+        .and_then(|organization| organization.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        job.company = name.to_string();
+    }
+    if let Some(posted) = object.get("datePosted").and_then(Value::as_str) {
+        if let Some(parsed) = parse_iso_datetime(Some(posted)) {
+            job.posted_at = Some(parsed.clone());
+            job.source_created_at = Some(parsed);
+        }
+    }
+    if let Some(deadline) = object.get("validThrough").and_then(Value::as_str) {
+        job.application_deadline = parse_iso_datetime(Some(deadline));
+    }
+    if let Some(kinds) = object.get("employmentType") {
+        let list: Vec<&Value> = match kinds {
+            Value::Array(items) => items.iter().collect(),
+            other => vec![other],
+        };
+        for kind in list {
+            let Some(kind) = kind.as_str() else {
+                continue;
+            };
+            let mapped = match kind.trim().to_uppercase().as_str() {
+                "FULL_TIME" => Some(EmploymentType::FullTime),
+                "PART_TIME" => Some(EmploymentType::PartTime),
+                "CONTRACT" | "CONTRACTOR" => Some(EmploymentType::Contract),
+                "INTERN" | "INTERNSHIP" => Some(EmploymentType::Intern),
+                "TEMPORARY" => Some(EmploymentType::Temporary),
+                _ => None,
+            };
+            if let Some(mapped) = mapped {
+                job.employment_type = Some(mapped.as_str().to_string());
+                break;
+            }
+        }
+    }
+    if let Some(salary) = object.get("baseSalary").and_then(Value::as_object) {
+        let value = salary.get("value").and_then(Value::as_object);
+        let currency = salary
+            .get("currency")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let min = value
+            .and_then(|value| value.get("minValue"))
+            .and_then(|value| json_number(Some(value)))
+            .or_else(|| {
+                value
+                    .and_then(|value| value.get("value"))
+                    .and_then(|value| json_number(Some(value)))
+            });
+        let max = value
+            .and_then(|value| value.get("maxValue"))
+            .and_then(|value| json_number(Some(value)));
+        if min.is_some() || max.is_some() {
+            if let Some(currency) = currency {
+                if currency.trim().len() == 3 {
+                    job.salary_currency = Some(currency.trim().to_uppercase());
+                }
+            }
+            job.salary_min = min;
+            job.salary_max = max.or(min);
+            job.salary_period = json_salary_period(value.and_then(|value| value.get("unitText")));
+        }
+    }
+    let locations: Vec<&Value> = match object.get("jobLocation") {
+        Some(Value::Array(items)) => items.iter().collect(),
+        Some(value) => vec![value],
+        None => Vec::new(),
+    };
+    let mut labels: Vec<String> = Vec::new();
+    for location in locations {
+        let Some(address) = location.get("address").and_then(Value::as_object) else {
+            continue;
+        };
+        let mut parts: Vec<String> = Vec::new();
+        for key in ["addressLocality", "addressRegion"] {
+            if let Some(part) = address
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                parts.push(part.to_string());
+            }
+        }
+        if let Some(country) = address.get("addressCountry").and_then(|value| {
+            value.as_str().map(str::to_string).or_else(|| {
+                value
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+        }) {
+            let trimmed = country.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+            if job.country_iso.is_none() {
+                job.country_iso = crate::countries::infer_country_iso(Some(trimmed));
+            }
+        }
+        if !parts.is_empty() {
+            let label = parts.join(", ");
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        if labels.len() == 1 {
+            if let Some(geo) = location.get("geo").and_then(Value::as_object) {
+                job.lat = json_number(geo.get("latitude"));
+                job.lon = json_number(geo.get("longitude"));
+            }
+        }
+    }
+    if !labels.is_empty() {
+        if job
+            .location
+            .as_deref()
+            .map(|value| value.trim().is_empty())
+            .unwrap_or(true)
+        {
+            job.location = Some(labels[0].clone());
+        }
+        job.locations = Some(labels);
+    }
+    if object.get("jobLocationType").and_then(Value::as_str) == Some("TELECOMMUTE") {
+        job.is_remote = Some(true);
+    }
+}

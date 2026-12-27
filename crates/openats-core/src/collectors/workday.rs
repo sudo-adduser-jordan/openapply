@@ -480,6 +480,19 @@ fn parse_job(item: &Value, target: &WorkdayTarget) -> Job {
     let location = get("locationsText")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let locations: Vec<String> = get("locations")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| value_to_string(Some(item)))
+                .filter(|value| !value.trim().is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let workplace_type = get("remoteType")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let mut job = Job::new(
         url,
         title,
@@ -488,6 +501,10 @@ fn parse_job(item: &Value, target: &WorkdayTarget) -> Job {
         Some(ats_id),
     );
     job.location = location;
+    if !locations.is_empty() {
+        job.locations = Some(locations);
+    }
+    job.workplace_type = workplace_type;
     job.is_remote = is_remote;
     job.employment_type = employment_type;
     job.department = department;
@@ -615,9 +632,29 @@ async fn enrich_one(ctx: &CollectorContext, detail_prefix: &str, job: &mut Job) 
             job.location = Some(resolved);
         }
     }
+    if let Some(additional) = jpi.get("additionalLocations").and_then(Value::as_array) {
+        let resolved: Vec<String> = additional
+            .iter()
+            .filter_map(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .collect();
+        if !resolved.is_empty() {
+            job.locations = Some(resolved);
+        }
+    }
+    if let Some(remote_type) = jpi.get("remoteType").and_then(Value::as_str) {
+        job.workplace_type = Some(remote_type.to_string());
+    }
     if let Some(start_date) = jpi.get("startDate") {
         if let Some(posted) = posting_day(Some(start_date)) {
             job.posted_at = Some(posted);
+        }
+    }
+    if let Some(end_date) = jpi.get("endDate") {
+        if let Some(deadline) = posting_day(Some(end_date)) {
+            job.application_deadline = Some(deadline);
         }
     }
     if let (Some(raw), Some(end_date)) = (job.raw.as_mut(), jpi.get("endDate")) {

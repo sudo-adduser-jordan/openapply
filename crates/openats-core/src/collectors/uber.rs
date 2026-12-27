@@ -183,6 +183,18 @@ fn parse_job(item: &Value) -> Result<Job> {
         .and_then(|location| text_value(location.get("CountryCode")))
         .filter(|code| code.len() == 2)
         .map(|code| code.to_uppercase());
+    let coordinates = location_items
+        .first()
+        .and_then(|location| location.get("LocationPoint"))
+        .and_then(Value::as_object)
+        .and_then(|point| point.get("coordinates"))
+        .and_then(Value::as_array);
+    let lon = coordinates
+        .and_then(|values| values.first())
+        .and_then(number_value);
+    let lat = coordinates
+        .and_then(|values| values.get(1))
+        .and_then(number_value);
 
     let teams = object
         .get("Teams")
@@ -259,7 +271,29 @@ fn parse_job(item: &Value) -> Result<Job> {
     let mut job = Job::new(url, title, "Uber", AtsType::Uber, Some(job_id.clone()));
     job.location = location;
     job.country_iso = country_iso;
+    job.lat = lat;
+    job.lon = lon;
     job.is_remote = is_remote;
+    job.commitment = commitment.clone();
+    job.team = if teams.is_empty() {
+        None
+    } else {
+        Some(teams.join(", "))
+    };
+    job.apply_url = object
+        .get("Urls")
+        .and_then(Value::as_array)
+        .and_then(|urls| {
+            urls.iter().find_map(|entry| {
+                let object = entry.as_object()?;
+                object
+                    .get("ApplyUrl")
+                    .or_else(|| object.get("Url"))
+                    .and_then(Value::as_str)
+                    .filter(|value| value.starts_with("http"))
+                    .map(str::to_string)
+            })
+        });
     job.salary_currency = salary_currency;
     job.salary_period = salary_period;
     job.salary_summary = salary_summary;

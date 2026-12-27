@@ -48,12 +48,18 @@ impl Default for HttpClient {
 
 impl HttpClient {
     pub fn new() -> Result<Self> {
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .user_agent(USER_AGENT)
+            .cookie_store(true)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .build()?;
+            .redirect(reqwest::redirect::Policy::limited(10));
+        if let Some(proxy_url) = configured_proxy_url() {
+            if let Ok(proxy) = reqwest::Proxy::all(&proxy_url) {
+                builder = builder.proxy(proxy);
+            }
+        }
+        let client = builder.build()?;
         Ok(Self { client })
     }
 
@@ -125,13 +131,13 @@ impl HttpClient {
                         "{url} returned {status} after {max_retries} retries"
                     )));
                 }
-                let retry_after = response
+                let default_delay = options.retry_base_delay * 2_f64.powi(attempt as i32);
+                let delay = response
                     .headers()
                     .get("Retry-After")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.parse::<f64>().ok());
-                let delay =
-                    retry_after.unwrap_or(options.retry_base_delay * 2_f64.powi(attempt as i32));
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| parse_retry_after(value, default_delay))
+                    .unwrap_or(default_delay);
                 tokio::time::sleep(Duration::from_secs_f64(delay.max(0.0))).await;
                 continue;
             }
@@ -202,6 +208,61 @@ impl HttpClient {
         self.request(Method::HEAD, url, RequestOptions::default())
             .await
     }
+}
+
+fn configured_proxy_url() -> Option<String> {
+    if let Some(value) = raw_proxy_env() {
+        return Some(value);
+    }
+    for name in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        if let Ok(value) = std::env::var(name) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn raw_proxy_env() -> Option<String> {
+    let value = std::env::var("PROXY").ok()?;
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains("://") {
+        return Some(trimmed.to_string());
+    }
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    if parts.len() == 4 {
+        return Some(format!(
+            "http://{}:{}@{}:{}",
+            parts[2], parts[3], parts[0], parts[1]
+        ));
+    }
+    Some(format!("http://{trimmed}"))
+}
+
+fn parse_retry_after(value: &str, _default: f64) -> Option<f64> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.chars().all(|ch| ch.is_ascii_digit() || ch == '.') {
+        return trimmed.parse::<f64>().ok();
+    }
+    let parsed = chrono::DateTime::parse_from_rfc2822(trimmed).ok()?;
+    let now = chrono::Utc::now();
+    let delay = (parsed.with_timezone(&chrono::Utc) - now).num_milliseconds() as f64 / 1000.0;
+    Some(delay.max(0.0))
 }
 
 pub fn header_map(pairs: &[(&str, &str)]) -> HeaderMap {

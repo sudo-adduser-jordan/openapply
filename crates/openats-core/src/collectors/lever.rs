@@ -258,6 +258,7 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
         .get("id")
         .and_then(|value| value_to_string(Some(value)))
         .unwrap_or_default();
+    let location_labels: Vec<String>;
     let location = {
         let mut labels: Vec<String> = Vec::new();
         if let Some(primary) = categories
@@ -278,6 +279,7 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
                 }
             }
         }
+        location_labels = labels.clone();
         if labels.is_empty() {
             None
         } else {
@@ -300,8 +302,30 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
         Some(ats_id),
     );
     job.location = location;
+    job.locations = if location_labels.is_empty() {
+        None
+    } else {
+        Some(location_labels)
+    };
     job.country_iso = country_iso;
     job.department = department;
+    job.team = categories
+        .and_then(|value| value.get("team"))
+        .and_then(|value| value_to_string(Some(value)));
+    job.apply_url = item
+        .get("applyUrl")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    job.commitment = commitment
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    job.workplace_type = item
+        .get("workplaceType")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     job.employment_type = employment_type;
     job.description = description;
     job.is_remote = is_remote;

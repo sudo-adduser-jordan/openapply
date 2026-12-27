@@ -12,7 +12,7 @@ use crate::collectors::{Collector, CollectorContext};
 use crate::error::{AppError, Result};
 use crate::models::{AtsType, Job};
 
-const API_URL: &str = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobs";
+const API_URL: &str = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v6/jobs";
 const DETAIL_URL_PREFIX: &str =
     "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service/pc/v4/jobdetails/";
 const API_KEY: &str = "jobboerse-jobsuche";
@@ -142,7 +142,7 @@ impl BundesagenturCollector {
             if total == 0 {
                 return Ok(());
             }
-            self.absorb(run, first.get("stellenangebote")).await;
+            self.absorb(run, result_items(&first)).await;
             if total <= PAGINATION_CAP {
                 return self.fan_out_pages(run, &base, total).await;
             }
@@ -241,7 +241,7 @@ impl BundesagenturCollector {
             );
             match self.fetch_page(run, &params).await {
                 Ok(payload) => {
-                    self.absorb(run, payload.get("stellenangebote")).await;
+                    self.absorb(run, result_items(&payload)).await;
                 }
                 Err(PageError::Exhausted(error)) => {
                     openapply_logging::error_fields(
@@ -299,7 +299,9 @@ impl BundesagenturCollector {
                 };
             }
             if status == 400 {
-                return Ok(json!({"stellenangebote": [], "maxErgebnisse": 0}));
+                return Err(PageError::Fatal(format!(
+                    "Bundesagentur rejected request for {params:?}"
+                )));
             }
             if status == 403 || status == 429 || (500..600).contains(&status) {
                 if attempt == MAX_RETRIES {
@@ -405,79 +407,208 @@ fn bucket_counts(facets: &Value, facet_name: &str) -> Vec<(String, i64)> {
         .collect()
 }
 
+fn result_items(payload: &Value) -> Option<&Value> {
+    payload
+        .get("ergebnisliste")
+        .filter(|value| value.is_array())
+        .or_else(|| {
+            payload
+                .get("stellenangebote")
+                .filter(|value| value.is_array())
+        })
+}
+
+fn number_value(value: Option<&Value>) -> Option<f64> {
+    match value? {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
 fn parse_item(item: &Value) -> Option<Job> {
     let obj = item.as_object()?;
-    let ats_id = truthy_scalar_string(obj.get("refnr"))
+    let ats_id = truthy_scalar_string(obj.get("referenznummer"))
+        .or_else(|| truthy_scalar_string(obj.get("refnr")))
         .unwrap_or_default()
         .trim()
         .to_string();
-    let title_value = if is_truthy_opt(obj.get("titel")) {
-        obj.get("titel")
-    } else {
-        obj.get("beruf")
-    };
-    let title = title_value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
+    let title = ["stellenangebotsTitel", "titel", "hauptberuf", "beruf"]
+        .iter()
+        .find_map(|key| {
+            obj.get(*key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
     if ats_id.is_empty() || title.is_empty() {
         return None;
     }
 
-    let location = format_location(obj.get("arbeitsort"));
-    let company_raw = if is_truthy_opt(obj.get("arbeitgeber")) {
-        obj.get("arbeitgeber").and_then(Value::as_str).unwrap_or("")
+    let location_items: Vec<&Map<String, Value>> = obj
+        .get("stellenlokationen")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_object).collect())
+        .filter(|items: &Vec<&Map<String, Value>>| !items.is_empty())
+        .unwrap_or_else(|| {
+            obj.get("arbeitsort")
+                .and_then(Value::as_object)
+                .into_iter()
+                .collect()
+        });
+    let mut labels: Vec<String> = Vec::new();
+    let mut places: Vec<String> = Vec::new();
+    for location in &location_items {
+        let address = location
+            .get("adresse")
+            .and_then(Value::as_object)
+            .unwrap_or(location);
+        let mut parts: Vec<String> = Vec::new();
+        for key in ["ort", "region", "land"] {
+            if let Some(value) = address
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty() && *value != "null")
+            {
+                if !parts.iter().any(|part| part == value) {
+                    parts.push(value.to_string());
+                }
+            }
+        }
+        if !parts.is_empty() {
+            let label = parts.join(", ");
+            if !labels.contains(&label) {
+                labels.push(label.clone());
+            }
+            if !places.contains(&label) {
+                places.push(label);
+            }
+        }
+    }
+    let location = if labels.is_empty() {
+        None
     } else {
-        "Bundesagentur"
+        Some(labels.join(" | "))
     };
-    let company_trimmed = company_raw.trim();
-    let company = if company_trimmed.is_empty() {
-        "Bundesagentur".to_string()
-    } else {
-        company_trimmed.to_string()
-    };
+    let first_address = location_items.first().map(|location| {
+        location
+            .get("adresse")
+            .and_then(Value::as_object)
+            .unwrap_or(location)
+    });
+    let country_iso = first_address
+        .and_then(|address| address.get("land"))
+        .and_then(Value::as_str)
+        .and_then(|land| {
+            if land.eq_ignore_ascii_case("deutschland") || land.eq_ignore_ascii_case("de") {
+                Some("DE".to_string())
+            } else {
+                crate::countries::infer_country_iso(Some(land))
+            }
+        })
+        .or_else(|| Some("DE".to_string()));
+    let lat = location_items
+        .first()
+        .and_then(|location| number_value(location.get("breite")));
+    let lon = location_items
+        .first()
+        .and_then(|location| number_value(location.get("laenge")));
+
+    let company = ["firma", "arbeitgeber"]
+        .iter()
+        .find_map(|key| {
+            obj.get(*key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "Bundesagentur".to_string());
 
     let url = format!("https://www.arbeitsagentur.de/jobsuche/jobdetail/{ats_id}");
 
-    let arbeitszeit = obj.get("arbeitszeit");
+    let mut commitment: Option<String> = None;
     let mut employment_type: Option<String> = None;
-    if let Some(Value::String(value)) = arbeitszeit {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() {
-            let key = trimmed.to_lowercase();
-            for &(code, mapped) in ARBEITSZEIT_TO_EMPLOYMENT_TYPE {
-                if code == key.as_str() {
-                    employment_type = Some(mapped.to_string());
-                    break;
-                }
+    if let Some(legacy) = obj.get("arbeitszeit").and_then(Value::as_str) {
+        let code = legacy.trim().to_lowercase();
+        commitment = match code.as_str() {
+            "vz" => Some("Vollzeit".to_string()),
+            "tz" => Some("Teilzeit".to_string()),
+            "mj" => Some("Minijob".to_string()),
+            "ho" => Some("Home office".to_string()),
+            "saison" => Some("Saisonarbeit".to_string()),
+            "ne" => Some("Nebenjob".to_string()),
+            "selb" => Some("Selbständig".to_string()),
+            "snw" => Some("Schicht/Nacht/Wochenende".to_string()),
+            _ if !code.is_empty() => Some(legacy.trim().to_string()),
+            _ => None,
+        };
+        for &(key, mapped) in ARBEITSZEIT_TO_EMPLOYMENT_TYPE {
+            if key == code {
+                employment_type = Some(mapped.to_string());
+                break;
             }
+        }
+    }
+    if employment_type.is_none() {
+        let full_time = obj.get("arbeitszeitVollzeit") == Some(&Value::Bool(true));
+        let part_time = [
+            "arbeitszeitTeilzeitAbend",
+            "arbeitszeitTeilzeitFlexibel",
+            "arbeitszeitTeilzeitNachmittag",
+            "arbeitszeitTeilzeitVormittag",
+        ]
+        .iter()
+        .any(|key| obj.get(*key) == Some(&Value::Bool(true)));
+        let mini_job = obj.get("istGeringfuegigeBeschaeftigung") == Some(&Value::Bool(true));
+        let mut labels: Vec<&str> = Vec::new();
+        if full_time {
+            labels.push("Vollzeit");
+        }
+        if part_time {
+            labels.push("Teilzeit");
+        }
+        if mini_job {
+            labels.push("Minijob");
+        }
+        if obj.get("arbeitszeitSchichtNachtWochenende") == Some(&Value::Bool(true)) {
+            labels.push("Schicht/Nacht/Wochenende");
+        }
+        if commitment.is_none() && !labels.is_empty() {
+            commitment = Some(labels.join(", "));
+        }
+        if obj.get("istArbeitnehmerUeberlassung") == Some(&Value::Bool(true)) {
+            employment_type = Some("TEMPORARY".to_string());
+        } else if full_time {
+            employment_type = Some("FULL_TIME".to_string());
+        } else if part_time || mini_job {
+            employment_type = Some("PART_TIME".to_string());
+        } else if obj.get("vertragsdauer").and_then(Value::as_str) == Some("BEFRISTET") {
+            employment_type = Some("CONTRACT".to_string());
         }
     }
     if employment_type.is_none() && matches!(obj.get("zeitarbeit"), Some(Value::Bool(true))) {
         employment_type = Some("TEMPORARY".to_string());
     }
-    if employment_type.is_none() {
-        let befristung = match obj.get("befristung") {
-            Some(Value::String(value)) => value.clone(),
-            Some(Value::Number(number)) => number.to_string(),
-            Some(Value::Bool(value)) => {
-                if *value {
-                    "True".to_string()
-                } else {
-                    "False".to_string()
-                }
-            }
-            _ => String::new(),
-        };
-        if befristung == "2" {
-            employment_type = Some("CONTRACT".to_string());
-        }
+    if employment_type.is_none()
+        && obj.get("befristung").is_some_and(|value| match value {
+            Value::String(text) => text == "2",
+            Value::Number(number) => number.as_i64() == Some(2),
+            _ => false,
+        })
+    {
+        employment_type = Some("CONTRACT".to_string());
     }
 
-    let is_remote = match arbeitszeit {
-        Some(Value::String(value)) if value.to_lowercase() == "ho" => Some(true),
-        _ => None,
+    let is_remote = match obj.get("homeofficemoeglich") {
+        Some(Value::Bool(flag)) => Some(*flag),
+        _ => match obj.get("arbeitszeit").and_then(Value::as_str) {
+            Some(value) if value.eq_ignore_ascii_case("ho") => Some(true),
+            _ => None,
+        },
     };
 
     let department = obj
@@ -485,7 +616,37 @@ fn parse_item(item: &Value) -> Option<Job> {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(String::from);
+        .map(str::to_string);
+    let team = obj
+        .get("branche")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .filter(|value| Some(value.as_str()) != department.as_deref());
+
+    let salary_min = number_value(obj.get("gehaltsspanneVon"));
+    let salary_max = number_value(obj.get("gehaltsspanneBis"));
+    let salary_period = obj
+        .get("verguetungsangabe")
+        .and_then(Value::as_str)
+        .and_then(|value| match value.trim().to_uppercase().as_str() {
+            "HOUR" | "STUNDE" | "HOURLY" => Some("HOUR"),
+            "DAY" | "TAG" | "DAILY" => Some("DAY"),
+            "WEEK" | "WOCHE" | "WEEKLY" => Some("WEEK"),
+            "MONTH" | "MONAT" | "MONTHLY" => Some("MONTH"),
+            "YEAR" | "JAHR" | "YEARLY" | "ANNUALLY" => Some("YEAR"),
+            _ => None,
+        })
+        .map(str::to_string);
+
+    let apply_url = ["externeURL", "externeUrl"].iter().find_map(|key| {
+        obj.get(*key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| value.starts_with("http://") || value.starts_with("https://"))
+            .map(str::to_string)
+    });
 
     let mut raw_map = Map::new();
     for key in [
@@ -496,8 +657,11 @@ fn parse_item(item: &Value) -> Option<Job> {
         "arbeitgeberHashId",
         "kundennummerHash",
         "externeUrl",
+        "externeURL",
         "arbeitszeit",
         "modifikationsTimestamp",
+        "stellenlokationen",
+        "verguetungsangabe",
     ] {
         if let Some(value) = obj.get(key) {
             if !value.is_null() && !(value.is_string() && value.as_str() == Some("")) {
@@ -518,27 +682,50 @@ fn parse_item(item: &Value) -> Option<Job> {
         .filter(|value| !value.is_empty())
         .map(|value| truncate_chars(value, 25_000));
 
-    let posted_value = if is_truthy_opt(obj.get("eintrittsdatum")) {
-        obj.get("eintrittsdatum")
-    } else {
-        obj.get("aktuelleVeroeffentlichungsdatum")
-    };
-    let posted_at = parse_iso_datetime(posted_value.and_then(Value::as_str));
+    let posted_at = parse_iso_datetime(
+        [
+            "datumErsteVeroeffentlichung",
+            "aktuelleVeroeffentlichungsdatum",
+            "eintrittsdatum",
+        ]
+        .iter()
+        .find_map(|key| obj.get(*key).and_then(Value::as_str)),
+    );
 
     let mut job = Job::new(url, title, company, AtsType::Bundesagentur, Some(ats_id));
     job.location = location;
-    job.country_iso = Some("DE".to_string());
-    job.language = Some("de".to_string());
+    job.locations = if places.is_empty() {
+        None
+    } else {
+        Some(places)
+    };
+    job.country_iso = country_iso;
+    job.lat = lat;
+    job.lon = lon;
     job.is_remote = is_remote;
     job.department = department;
+    job.team = team;
     job.employment_type = employment_type;
-    job.requisition_id = truthy_scalar_string(obj.get("hashId"));
+    job.commitment = commitment;
+    job.salary_currency = if salary_min.is_some() || salary_max.is_some() {
+        Some("EUR".to_string())
+    } else {
+        None
+    };
+    job.salary_min = salary_min;
+    job.salary_max = salary_max;
+    job.salary_period = salary_period;
+    job.apply_url = apply_url;
+    job.requisition_id = truthy_scalar_string(obj.get("chiffrenummer"))
+        .or_else(|| truthy_scalar_string(obj.get("hashId")));
     job.description = description;
     job.posted_at = posted_at;
+    job.language = Some("de".to_string());
     job.raw = raw;
     Some(job)
 }
 
+#[allow(dead_code)]
 fn format_location(value: Option<&Value>) -> Option<String> {
     let map = value?.as_object()?;
     let mut parts: Vec<String> = Vec::new();
@@ -567,6 +754,7 @@ fn is_truthy(value: &Value) -> bool {
     }
 }
 
+#[allow(dead_code)]
 fn is_truthy_opt(value: Option<&Value>) -> bool {
     value.map(is_truthy).unwrap_or(false)
 }

@@ -230,6 +230,7 @@ fn parse_job(item: &Value, country: &str) -> Option<Job> {
         .and_then(|company| company.get("id"))
         .and_then(|value| truthy_scalar(Some(value)));
     let location = format_location(item_object.get("address").and_then(Value::as_object));
+    let annual_from = to_int(item_object.get("annual_from"));
     let annual_to = to_int(item_object.get("annual_to"));
 
     let mut raw = Map::new();
@@ -281,6 +282,7 @@ fn parse_job(item: &Value, country: &str) -> Option<Job> {
         Some(ats_id),
     );
     job.location = location;
+    job.experience = annual_from.map(|value| value.to_string());
     job.raw = Some(Value::Object(raw));
     Some(job)
 }

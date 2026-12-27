@@ -227,10 +227,32 @@ fn parse_item(item: &Map<String, Value>) -> Option<Job> {
         }
     }
 
+    let coordinates = item
+        .get("geoLocation")
+        .and_then(Value::as_object)
+        .and_then(|geo| geo.get("center"))
+        .and_then(Value::as_object)
+        .and_then(|center| center.get("coordinates"))
+        .and_then(Value::as_array);
+    let lon = coordinates
+        .and_then(|values| values.first())
+        .and_then(|value| to_pos_float(Some(value)));
+    let lat = coordinates
+        .and_then(|values| values.get(1))
+        .and_then(|value| to_pos_float(Some(value)));
+    let apply_url = item
+        .get("applyUrl")
+        .or_else(|| item.get("url"))
+        .and_then(Value::as_str)
+        .filter(|value| value.starts_with("http"))
+        .map(str::to_string);
     let url = JOB_URL_TEMPLATE.replace("{job_id}", &ats_id);
     let mut job = Job::new(url, title, company, AtsType::Thehub, Some(ats_id));
     job.location = location;
     job.country_iso = country_iso;
+    job.lat = lat;
+    job.lon = lon;
+    job.apply_url = apply_url;
     job.is_remote = Some(is_remote);
     job.salary_currency = salary_currency.clone();
     job.salary_period = if salary_currency.is_some() {

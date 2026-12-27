@@ -26,7 +26,7 @@ impl Collector for SuccessFactorsCollector {
     }
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
-        let feed_url = resolve_feed_url(ctx);
+        let (feed_url, legacy_company) = resolve_feed_target(ctx);
         let response = ctx
             .client
             .request(
@@ -54,6 +54,9 @@ impl Collector for SuccessFactorsCollector {
         let xml_text = response.text().await.map_err(|err| {
             AppError::collector(format!("SuccessFactors fetch failed for {feed_url}: {err}"))
         })?;
+        if let Some(company_id) = legacy_company {
+            return parse_legacy_feed(&xml_text, &feed_url, &company_id, ctx);
+        }
         parse_feed(&xml_text, &ctx.company.slug)
     }
 }
@@ -62,14 +65,58 @@ pub fn create() -> Box<dyn Collector> {
     Box::new(SuccessFactorsCollector)
 }
 
-fn resolve_feed_url(ctx: &CollectorContext) -> String {
+fn is_legacy_host(host: &str) -> bool {
+    let normalized = host.trim_end_matches('.').to_lowercase();
+    [
+        ".successfactors.com",
+        ".successfactors.eu",
+        ".sapsf.com",
+        ".sapsf.eu",
+        ".sapsf.cn",
+    ]
+    .iter()
+    .any(|suffix| normalized.ends_with(suffix))
+}
+
+fn resolve_feed_target(ctx: &CollectorContext) -> (String, Option<String>) {
     let url = ctx
         .company
         .url
         .clone()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| ctx.company.slug.clone());
-    let trimmed = url.trim().trim_end_matches('/');
+    let trimmed = url.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        if let Ok(parsed) = url::Url::parse(trimmed) {
+            let host = parsed.host_str().unwrap_or("").to_string();
+            let company = parsed
+                .query_pairs()
+                .find(|(key, _)| key == "company")
+                .map(|(_, value)| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+            let path = parsed.path().to_lowercase();
+            if is_legacy_host(&host) && company.is_some() && !path.ends_with("/sitemal.xml") {
+                let company_id = company.unwrap();
+                let mut feed = url::Url::parse(&format!("https://{host}/career")).unwrap();
+                {
+                    let mut query = feed.query_pairs_mut();
+                    query.append_pair("company", &company_id);
+                    query.append_pair("career_ns", "job_listing_summary");
+                    query.append_pair("resultType", "XML");
+                    if let Some((_, locale)) = parsed
+                        .query_pairs()
+                        .find(|(key, _)| key == "rcm_site_locale")
+                    {
+                        if !locale.trim().is_empty() {
+                            query.append_pair("rcm_site_locale", locale.trim());
+                        }
+                    }
+                }
+                return (feed.to_string(), Some(company_id));
+            }
+        }
+    }
+    let trimmed = trimmed.trim_end_matches('/');
     let base = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         trimmed.to_string()
     } else if trimmed.contains('.') {
@@ -77,7 +124,103 @@ fn resolve_feed_url(ctx: &CollectorContext) -> String {
     } else {
         format!("https://job.{trimmed}.com")
     };
-    format!("{base}/sitemal.xml")
+    (format!("{base}/sitemal.xml"), None)
+}
+
+fn legacy_tag(block: &str, tag: &str) -> Option<String> {
+    let pattern = format!(r"(?is)<{tag}\b[^>]*>(.*?)</{tag}>");
+    let regex = Regex::new(&pattern).ok()?;
+    let raw = regex.captures(block)?.get(1)?.as_str();
+    let without_cdata = raw.replace("<![CDATA[", "").replace("]]>", "");
+    let text = strip_html(&without_cdata);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn parse_legacy_date(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    for format in ["%m/%d/%Y", "%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y %H:%M:%S"] {
+        if let Ok(date) = chrono::NaiveDate::parse_from_str(trimmed, format) {
+            return Some(format!("{}T00:00:00Z", date.format("%Y-%m-%d")));
+        }
+    }
+    parse_iso_datetime(Some(trimmed))
+}
+
+fn parse_legacy_feed(
+    xml_text: &str,
+    feed_url: &str,
+    company_id: &str,
+    ctx: &CollectorContext,
+) -> Result<Vec<Job>> {
+    if !xml_text.contains("<Job-Listing") && !xml_text.contains("<Job>") {
+        return Err(AppError::collector(format!(
+            "SuccessFactors returned non-job-listing XML for {}",
+            ctx.company.slug
+        )));
+    }
+    let host = url::Url::parse(feed_url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_else(|| ctx.company.slug.clone());
+    let company = if ctx.company.name.trim().is_empty() {
+        company_id.to_string()
+    } else {
+        ctx.company.name.trim().to_string()
+    };
+    let block_re = Regex::new(r"(?is)<Job[^>]*>(.*?)</Job>").unwrap();
+    let mut jobs = Vec::new();
+    let mut seen = HashSet::new();
+    for captures in block_re.captures_iter(xml_text) {
+        let block = captures.get(1).map(|value| value.as_str()).unwrap_or("");
+        let Some(req_id) = legacy_tag(block, "ReqId") else {
+            continue;
+        };
+        let Some(title) = legacy_tag(block, "JobTitle") else {
+            continue;
+        };
+        if !seen.insert(req_id.clone()) {
+            continue;
+        }
+        let url = format!(
+            "https://{host}/sfcareer/jobreqcareer?jobId={}&company={}",
+            req_id, company_id
+        );
+        let location = legacy_tag(block, "Location");
+        let department = legacy_tag(block, "Department").or_else(|| legacy_tag(block, "Division"));
+        let posted_at =
+            legacy_tag(block, "Posted-Date").and_then(|value| parse_legacy_date(&value));
+        let description = if ctx.include_descriptions {
+            legacy_tag(block, "Job-Description").map(|value| truncate_chars(&value, 25_000))
+        } else {
+            None
+        };
+        let country_iso = location
+            .as_deref()
+            .and_then(|value| crate::countries::infer_country_iso(Some(value)));
+        let mut job = Job::new(
+            url,
+            title,
+            company.clone(),
+            AtsType::Successfactors,
+            Some(req_id.clone()),
+        );
+        job.requisition_id = Some(req_id);
+        job.location = location;
+        job.country_iso = country_iso;
+        job.department = department;
+        job.posted_at = posted_at;
+        job.description = description;
+        jobs.push(job);
+    }
+    Ok(jobs)
 }
 
 struct FieldCapture {

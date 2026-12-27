@@ -23,7 +23,7 @@ const PAGINATION_CAP: i64 = PAGE_SIZE * PAGE_LIMIT;
 const MAX_CONCURRENCY: usize = 6;
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: f64 = 1.5;
-const MAX_SUBDIVISION_DEPTH: usize = 4;
+const MAX_SUBDIVISION_DEPTH: usize = 8;
 
 const COUNTRIES: &[&str] = &[
     "at", "be", "bg", "ch", "cy", "cz", "de", "dk", "ee", "el", "es", "fi", "fr", "hr", "hu", "ie",
@@ -133,7 +133,7 @@ impl Collector for EuresCollector {
         if ats_id.is_empty() {
             return Ok(job_summary_description(job));
         }
-        let url = format!("{DETAIL_API_URL_PREFIX}{ats_id}?lang=en");
+        let url = format!("{DETAIL_API_URL_PREFIX}{ats_id}?requestLang=en&preferredLang=en");
         let response = match ctx
             .client
             .inner()
@@ -485,18 +485,26 @@ fn parse_item(item: &Value) -> Option<Job> {
     }
 
     if employment_type.is_none() {
-        if let Some(Value::String(schedule)) = obj.get("positionScheduleCode") {
-            if !schedule.trim().is_empty() {
-                let normalized = schedule.trim().to_lowercase();
-                match normalized.as_str() {
-                    "fulltime" | "full-time" | "full_time" => {
-                        employment_type = Some("FULL_TIME".to_string());
-                    }
-                    "parttime" | "part-time" | "part_time" => {
-                        employment_type = Some("PART_TIME".to_string());
-                    }
-                    _ => {}
+        let schedules: Vec<&str> = match obj.get("positionScheduleCodes") {
+            Some(Value::Array(values)) => values.iter().filter_map(Value::as_str).collect(),
+            _ => obj
+                .get("positionScheduleCode")
+                .and_then(Value::as_str)
+                .into_iter()
+                .collect(),
+        };
+        for schedule in schedules {
+            let normalized = schedule.trim().to_lowercase();
+            match normalized.as_str() {
+                "fulltime" | "full-time" | "full_time" => {
+                    employment_type = Some("FULL_TIME".to_string());
+                    break;
                 }
+                "parttime" | "part-time" | "part_time" => {
+                    employment_type = Some("PART_TIME".to_string());
+                    break;
+                }
+                _ => {}
             }
         }
     }
@@ -508,6 +516,7 @@ fn parse_item(item: &Value) -> Option<Job> {
         "lastModificationDate",
         "positionOfferingCode",
         "positionScheduleCode",
+        "positionScheduleCodes",
     ] {
         if let Some(value) = obj.get(key) {
             let is_empty_array = matches!(value, Value::Array(values) if values.is_empty());
@@ -527,8 +536,14 @@ fn parse_item(item: &Value) -> Option<Job> {
 
     let url = format!("https://europa.eu/eures/portal/jv-se/jv-details/{jv_id}?lang=en");
     let description = extract_description(obj);
+    let places = location_places(location_map);
     let mut job = Job::new(url, title, employer, AtsType::Eures, Some(jv_id));
     job.location = location;
+    job.locations = if places.is_empty() {
+        None
+    } else {
+        Some(places)
+    };
     job.country_iso = country_iso;
     job.employment_type = employment_type;
     job.description = description;
@@ -561,6 +576,50 @@ fn flatten_location(location_map: Option<&Value>) -> Option<String> {
     }
 }
 
+fn location_places(location_map: Option<&Value>) -> Vec<String> {
+    let Some(map) = location_map.and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut places: Vec<String> = Vec::new();
+    for (country, regions) in map {
+        let code = country.trim().to_uppercase();
+        if code.is_empty() || code == "NS" {
+            continue;
+        }
+        let mapped_country = match code.as_str() {
+            "EL" => "GR",
+            "UK" => "GB",
+            other => other,
+        };
+        let labels: Vec<String> = regions
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|region| {
+                        !region.is_empty()
+                            && !region.eq_ignore_ascii_case("NS")
+                            && !region.eq_ignore_ascii_case(&format!("{code}-NS"))
+                    })
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if labels.is_empty() {
+            places.push(mapped_country.to_string());
+        } else {
+            for label in labels {
+                if !places.iter().any(|existing| existing == &label) {
+                    places.push(label);
+                }
+            }
+        }
+    }
+    places
+}
+
 fn extract_country_iso(location_map: Option<&Value>) -> Option<String> {
     let map = location_map?.as_object()?;
     let (code, _) = map.iter().next()?;
@@ -568,7 +627,12 @@ fn extract_country_iso(location_map: Option<&Value>) -> Option<String> {
     if trimmed.is_empty() {
         None
     } else {
-        Some(trimmed.to_uppercase())
+        let upper = trimmed.to_uppercase();
+        Some(match upper.as_str() {
+            "EL" => "GR".to_string(),
+            "UK" => "GB".to_string(),
+            _ => upper,
+        })
     }
 }
 

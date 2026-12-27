@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
+use crate::collectors::helpers::{apply_job_posting_json, find_job_posting_json};
 use crate::collectors::{Collector, CollectorContext};
 use crate::error::Result;
 use crate::http::{header_map, HttpClient, RequestOptions};
@@ -338,6 +339,39 @@ async fn run_seed(client: &HttpClient, seed: &str) -> Result<Vec<Job>> {
     Ok(jobs)
 }
 
+async fn enrich_job(client: &HttpClient, job: &mut Job) {
+    let response = match client
+        .request(
+            reqwest::Method::GET,
+            &job.url,
+            RequestOptions {
+                headers: header_map(&[
+                    ("User-Agent", "Mozilla/5.0"),
+                    ("Accept-Language", "cs-CZ,cs;q=0.9,en;q=0.5"),
+                    ("Accept", "text/html,application/xhtml+xml"),
+                    ("Cookie", "beta_bucket=6:B"),
+                ]),
+                max_retries: 1,
+                allow_not_found: true,
+                ..Default::default()
+            },
+        )
+        .await
+    {
+        Ok(response) => response,
+        Err(_) => return,
+    };
+    if response.status().as_u16() != 200 {
+        return;
+    }
+    let Ok(html) = response.text().await else {
+        return;
+    };
+    if let Some(posting) = find_job_posting_json(&html) {
+        apply_job_posting_json(job, &posting, true);
+    }
+}
+
 #[async_trait]
 impl Collector for JobsCzCollector {
     fn ats(&self) -> AtsType {
@@ -364,6 +398,25 @@ impl Collector for JobsCzCollector {
                 all_jobs.push(job);
             }
         }
+        if ctx.include_descriptions && !all_jobs.is_empty() {
+            for chunk in all_jobs.chunks_mut(4) {
+                let futures = chunk.iter_mut().map(|job| enrich_job(&ctx.client, job));
+                futures_util::future::join_all(futures).await;
+            }
+        }
         Ok(all_jobs)
+    }
+
+    async fn get_description(&self, ctx: &CollectorContext, job: &Job) -> Result<Option<String>> {
+        if job
+            .description
+            .as_deref()
+            .is_some_and(|value| !value.is_empty())
+        {
+            return Ok(job.description.clone());
+        }
+        let mut copy = job.clone();
+        enrich_job(&ctx.client, &mut copy).await;
+        Ok(copy.description)
     }
 }

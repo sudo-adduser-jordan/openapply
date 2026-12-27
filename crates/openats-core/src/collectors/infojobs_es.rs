@@ -10,7 +10,8 @@ use crate::models::{AtsType, EmploymentType, Job};
 
 const API_ROOT: &str = "https://www.infojobs.net";
 const LISTING_URL: &str = "https://www.infojobs.net/ofertas-trabajo";
-const DEFAULT_MAX_PAGES: usize = 3500;
+const DEFAULT_MAX_PAGES: usize = 4500;
+const MAX_MISSING_PERCENT: i64 = 2;
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: f64 = 1.5;
 
@@ -486,6 +487,83 @@ fn parse_offer(offer: &Map<String, Value>) -> Option<Job> {
     Some(job)
 }
 
+fn with_province(listing_url: &str, province: Option<&str>) -> String {
+    match url::Url::parse(listing_url) {
+        Ok(mut parsed) => {
+            let pairs: Vec<(String, String)> = parsed
+                .query_pairs()
+                .filter(|(key, _)| key != "provinceIds")
+                .map(|(key, value)| (key.into_owned(), value.into_owned()))
+                .collect();
+            let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+            for (key, value) in pairs {
+                serializer.append_pair(&key, &value);
+            }
+            if let Some(province) = province {
+                serializer.append_pair("provinceIds", province);
+            }
+            parsed.set_query(Some(&serializer.finish()));
+            parsed.to_string()
+        }
+        Err(_) => listing_url.to_string(),
+    }
+}
+
+fn province_slices(payload: &Value) -> Vec<(String, i64)> {
+    let mut slices: Vec<(String, i64)> = payload
+        .get("aggregation")
+        .and_then(Value::as_object)
+        .and_then(|aggregation| aggregation.get("province"))
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_object)
+                .filter_map(|row| {
+                    let id = row
+                        .get("value")
+                        .and_then(|value| match value {
+                            Value::String(text) => Some(text.trim().to_string()),
+                            Value::Number(number) => Some(number.to_string()),
+                            _ => None,
+                        })
+                        .filter(|value| !value.is_empty())?;
+                    let count = row.get("count").and_then(Value::as_i64).unwrap_or(0);
+                    Some((id, count))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    slices.sort_by(|a, b| b.1.cmp(&a.1));
+    slices
+}
+
+fn absorb_payload(payload: &Value, seen: &mut HashSet<String>, jobs: &mut Vec<Job>) -> usize {
+    let offers = payload
+        .get("offers")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let mut new_count = 0usize;
+    for offer in offers {
+        let Some(obj) = offer.as_object() else {
+            continue;
+        };
+        let Some(job) = parse_offer(obj) else {
+            continue;
+        };
+        let Some(ats_id) = job.ats_id.clone() else {
+            continue;
+        };
+        if seen.contains(&ats_id) {
+            continue;
+        }
+        seen.insert(ats_id);
+        jobs.push(job);
+        new_count += 1;
+    }
+    new_count
+}
+
 async fn fetch_page(client: &HttpClient, listing_url: &str, page: usize) -> Result<Value> {
     let url = page_url(listing_url, page);
     let response = match client
@@ -522,63 +600,86 @@ impl Collector for InfoJobsSpainCollector {
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
         let mut seen: HashSet<String> = HashSet::new();
         let mut jobs: Vec<Job> = Vec::new();
-        let mut total_elements: Option<i64> = None;
-        let mut consecutive_empty = 0usize;
-        let mut page = 1usize;
+        let mut reads = 0usize;
 
-        while page <= DEFAULT_MAX_PAGES && consecutive_empty < 3 {
-            let payload = match fetch_page(&ctx.client, LISTING_URL, page).await {
-                Ok(payload) => payload,
-                Err(err) => {
+        let first = fetch_page(&ctx.client, LISTING_URL, 1).await?;
+        reads += 1;
+        absorb_payload(&first, &mut seen, &mut jobs);
+        let total = first
+            .get("overview")
+            .and_then(Value::as_object)
+            .and_then(|overview| overview.get("totalElements"))
+            .and_then(Value::as_i64)
+            .filter(|value| *value >= 0);
+        let slices = province_slices(&first);
+
+        if slices.len() > 1 {
+            for (province, _count) in slices {
+                if reads >= DEFAULT_MAX_PAGES {
+                    break;
+                }
+                let listing_url = with_province(LISTING_URL, Some(&province));
+                let mut page = 1usize;
+                let mut total_pages: Option<usize> = None;
+                loop {
+                    if reads >= DEFAULT_MAX_PAGES {
+                        break;
+                    }
+                    let payload = fetch_page(&ctx.client, &listing_url, page).await?;
+                    reads += 1;
                     if page == 1 {
-                        return Err(err);
+                        total_pages = payload
+                            .get("navigation")
+                            .and_then(Value::as_object)
+                            .and_then(|nav| nav.get("totalPages"))
+                            .and_then(Value::as_i64)
+                            .filter(|value| *value > 0)
+                            .map(|value| value as usize);
                     }
+                    let offers_empty = payload
+                        .get("offers")
+                        .and_then(Value::as_array)
+                        .map(Vec::is_empty)
+                        .unwrap_or(true);
+                    absorb_payload(&payload, &mut seen, &mut jobs);
+                    if offers_empty || total_pages.is_some_and(|count| page >= count) {
+                        break;
+                    }
+                    page += 1;
+                }
+            }
+        } else {
+            let mut page = 2usize;
+            let mut consecutive_empty = 0usize;
+            while reads < DEFAULT_MAX_PAGES && consecutive_empty < 3 {
+                let payload = match fetch_page(&ctx.client, LISTING_URL, page).await {
+                    Ok(payload) => payload,
+                    Err(_) if page > 1 => break,
+                    Err(error) => return Err(error),
+                };
+                reads += 1;
+                let new_count = absorb_payload(&payload, &mut seen, &mut jobs);
+                if new_count == 0 {
+                    consecutive_empty += 1;
+                } else {
+                    consecutive_empty = 0;
+                }
+                if total.is_some_and(|count| jobs.len() as i64 >= count) {
                     break;
                 }
-            };
-            let offers = payload
-                .get("offers")
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
-            if total_elements.is_none() {
-                if let Some(overview) = payload.get("overview").and_then(Value::as_object) {
-                    if let Some(te) = overview.get("totalElements").and_then(Value::as_i64) {
-                        if te >= 0 {
-                            total_elements = Some(te);
-                        }
-                    }
-                }
+                page += 1;
             }
-            let mut new_count = 0usize;
-            for offer in offers {
-                let Some(obj) = offer.as_object() else {
-                    continue;
-                };
-                let Some(job) = parse_offer(obj) else {
-                    continue;
-                };
-                let Some(ats_id) = job.ats_id.clone() else {
-                    continue;
-                };
-                if seen.contains(&ats_id) {
-                    continue;
-                }
-                seen.insert(ats_id);
-                jobs.push(job);
-                new_count += 1;
+        }
+
+        if let Some(total) = total {
+            let missing = (total - jobs.len() as i64).max(0);
+            if missing * 100 > total * MAX_MISSING_PERCENT {
+                return Err(AppError::collector(format!(
+                    "InfoJobs Spain: read {} of {} jobs ({missing} missing)",
+                    jobs.len(),
+                    total
+                )));
             }
-            if offers.is_empty() || new_count == 0 {
-                consecutive_empty += 1;
-            } else {
-                consecutive_empty = 0;
-            }
-            if let Some(total) = total_elements {
-                if jobs.len() as i64 >= total {
-                    break;
-                }
-            }
-            page += 1;
         }
         Ok(jobs)
     }
