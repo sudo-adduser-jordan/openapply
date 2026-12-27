@@ -1,25 +1,52 @@
 'use client'
 
-import { useCallback, useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import {
+    applyTheme,
+    getResolvedTheme,
+    getStoredThemePreference,
+    getSystemTheme,
+    setThemePreference,
+    subscribeToSystemTheme,
+    THEME_STORAGE_KEY,
+    type Theme,
+} from '@/lib/theme'
 import { SunIcon, MoonIcon } from './icons'
 
+function readCurrentTheme(): Theme {
+    const attribute = document.documentElement.getAttribute('data-theme')
+    if (attribute === 'light' || attribute === 'dark') return attribute
+    return getResolvedTheme()
+}
+
 export function ThemeToggle() {
-    const [theme, setTheme] = useState<'light' | 'dark'>('dark')
+    const [theme, setTheme] = useState<Theme>(readCurrentTheme)
 
     useEffect(() => {
-        const current = document.documentElement.getAttribute('data-theme')
-        if (current === 'light' || current === 'dark') setTheme(current)
+        const syncFromPreference = () => {
+            const preference = getStoredThemePreference()
+            const resolved = preference ?? getSystemTheme()
+            setTheme(resolved)
+            applyTheme(resolved, preference)
+        }
+        const handleStorage = (event: StorageEvent) => {
+            if (event.key === null || event.key === THEME_STORAGE_KEY) syncFromPreference()
+        }
+        window.addEventListener('storage', handleStorage)
+        const unsubscribe = subscribeToSystemTheme((resolved) => {
+            setTheme(resolved)
+            applyTheme(resolved, null)
+        })
+        return () => {
+            window.removeEventListener('storage', handleStorage)
+            unsubscribe()
+        }
     }, [])
 
     const toggle = useCallback(() => {
-        const next = theme === 'dark' ? 'light' : 'dark'
+        const next: Theme = theme === 'dark' ? 'light' : 'dark'
         setTheme(next)
-        document.documentElement.setAttribute('data-theme', next)
-        try {
-            localStorage.setItem('theme', next)
-        } catch {
-            /* localStorage may be unavailable */
-        }
+        setThemePreference(next)
     }, [theme])
 
     const label = theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'

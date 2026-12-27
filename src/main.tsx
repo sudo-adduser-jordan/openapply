@@ -9,18 +9,7 @@ import '@fontsource/urbanist/latin-700.css'
 import '@/globals.css'
 import App from '@/App'
 import { DataProvider } from '@/data/DataProvider'
-
-function initializeTheme() {
-    try {
-        let theme = localStorage.getItem('theme')
-        if (!theme) {
-            theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
-        }
-        document.documentElement.setAttribute('data-theme', theme)
-    } catch {
-        document.documentElement.setAttribute('data-theme', 'dark')
-    }
-}
+import { initializeTheme } from '@/lib/theme'
 
 initializeTheme()
 

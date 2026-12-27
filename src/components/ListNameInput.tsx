@@ -1,6 +1,7 @@
 'use client'
 
 import type { KeyboardEvent, RefObject } from 'react'
+import { isImeComposing } from '@/lib/keyboard'
 
 interface ListNameInputProps {
     value: string
@@ -10,12 +11,23 @@ interface ListNameInputProps {
     autoFocus?: boolean
     className?: string
     inputRef?: RefObject<HTMLInputElement | null>
+    ariaLabel?: string
 }
 
-export function ListNameInput({ value, onChange, onCreate, onCancel, autoFocus, className, inputRef }: ListNameInputProps) {
+export function ListNameInput({
+    value,
+    onChange,
+    onCreate,
+    onCancel,
+    autoFocus,
+    className,
+    inputRef,
+    ariaLabel = 'List name',
+}: ListNameInputProps) {
     function handleKeyDown(e: KeyboardEvent) {
         if (e.key === 'Enter') {
             e.preventDefault()
+            if (isImeComposing(e)) return
             onCreate()
         }
         if (e.key === 'Escape') {
@@ -26,6 +38,8 @@ export function ListNameInput({ value, onChange, onCreate, onCancel, autoFocus, 
     return (
         <input
             ref={inputRef}
+            type='text'
+            aria-label={ariaLabel}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={handleKeyDown}

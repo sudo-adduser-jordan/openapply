@@ -11,6 +11,7 @@ import { XIcon } from './icons'
 import { isRemoteJob, matchesLocationFilter } from '@/utils/job-filters'
 import { matchesExperienceLevel } from '@/utils/job-filters'
 import { getSalaryValue } from '@/utils/format'
+import { isImeComposing } from '@/lib/keyboard'
 
 export interface FilterState {
     companies: string[]
@@ -248,7 +249,11 @@ export function FilterDialog({ isOpen, onClose, jobs, onApplyFilters, current, s
                             value={filters.searchText}
                             onChange={(v) => setFilters((f) => ({ ...f, searchText: v }))}
                             onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleApply()
+                                if (e.key === 'Enter') {
+                                    e.preventDefault()
+                                    if (isImeComposing(e)) return
+                                    handleApply()
+                                }
                             }}
                             placeholder='Title, company, location…'
                         />

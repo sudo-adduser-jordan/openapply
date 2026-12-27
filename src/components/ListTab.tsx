@@ -1,6 +1,7 @@
 'use client'
 
 import clsx from 'clsx'
+import { isImeComposing } from '@/lib/keyboard'
 import { PencilIcon, XIcon } from './icons'
 
 interface ListTabProps {
@@ -48,6 +49,7 @@ export function ListTab({
                         onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                                 e.preventDefault()
+                                if (isImeComposing(e)) return
                                 onFinishRename()
                             }
                             if (e.key === 'Escape') onCancelRename()

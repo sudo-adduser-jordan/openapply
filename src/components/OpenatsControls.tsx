@@ -11,6 +11,7 @@ import {
 import { useOpenatsCollections } from '@/hooks/useOpenatsCollections'
 import { useOpenatsProgress } from '@/hooks/useOpenatsProgress'
 import type { SqliteTableRow, WatchlistCategory } from '@/types'
+import { isImeComposing } from '@/lib/keyboard'
 import { CollectionProgress } from './CollectionProgress'
 
 function errorMessage(error: unknown): string {
@@ -143,6 +144,7 @@ export function OpenatsControls({
         } else if (event.key === 'Enter') {
             if (!showCompanyList || companySuggestions.length === 0) return
             event.preventDefault()
+            if (isImeComposing(event)) return
             const index = activeCompanyIndex >= 0 ? activeCompanyIndex : 0
             selectCompany(companySuggestions[index])
         } else if (event.key === 'Escape') {
@@ -227,6 +229,7 @@ export function OpenatsControls({
         } else if (event.key === 'Enter') {
             if (!showWatchlistList || watchlistSuggestions.length === 0) return
             event.preventDefault()
+            if (isImeComposing(event)) return
             const index = activeWatchlistIndex >= 0 ? activeWatchlistIndex : 0
             selectWatchlist(watchlistSuggestions[index])
         } else if (event.key === 'Escape') {
