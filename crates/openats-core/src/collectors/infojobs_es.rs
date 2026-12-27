@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
+use crate::collectors::browser;
 use crate::collectors::helpers::parse_iso_datetime;
 use crate::collectors::{Collector, CollectorContext};
 use crate::error::{AppError, Result};
@@ -591,6 +592,20 @@ async fn fetch_page(client: &HttpClient, listing_url: &str, page: usize) -> Resu
     extract_initial_props(&text)
 }
 
+async fn fetch_listing_page(
+    ctx: &CollectorContext,
+    listing_url: &str,
+    page: usize,
+    use_browser: bool,
+) -> Result<Value> {
+    let url = page_url(listing_url, page);
+    if use_browser {
+        let html = browser::fetch_page_html(&ctx.browser, "InfoJobs", &url, ctx.timeout).await?;
+        return extract_initial_props(&html);
+    }
+    fetch_page(&ctx.client, listing_url, page).await
+}
+
 #[async_trait]
 impl Collector for InfoJobsSpainCollector {
     fn ats(&self) -> AtsType {
@@ -602,7 +617,23 @@ impl Collector for InfoJobsSpainCollector {
         let mut jobs: Vec<Job> = Vec::new();
         let mut reads = 0usize;
 
-        let first = fetch_page(&ctx.client, LISTING_URL, 1).await?;
+        let mut use_browser = false;
+        let first = match fetch_page(&ctx.client, LISTING_URL, 1).await {
+            Ok(payload) => payload,
+            Err(error) if browser::browser_is_enabled() => {
+                openapply_logging::error_fields(
+                    "collector_warning",
+                    serde_json::json!({
+                        "collector": "infojobs_es",
+                        "reason": "browser_fallback",
+                        "message": error.to_string(),
+                    }),
+                );
+                use_browser = true;
+                fetch_listing_page(ctx, LISTING_URL, 1, true).await?
+            }
+            Err(error) => return Err(error),
+        };
         reads += 1;
         absorb_payload(&first, &mut seen, &mut jobs);
         let total = first
@@ -625,7 +656,7 @@ impl Collector for InfoJobsSpainCollector {
                     if reads >= DEFAULT_MAX_PAGES {
                         break;
                     }
-                    let payload = fetch_page(&ctx.client, &listing_url, page).await?;
+                    let payload = fetch_listing_page(ctx, &listing_url, page, use_browser).await?;
                     reads += 1;
                     if page == 1 {
                         total_pages = payload
@@ -652,7 +683,7 @@ impl Collector for InfoJobsSpainCollector {
             let mut page = 2usize;
             let mut consecutive_empty = 0usize;
             while reads < DEFAULT_MAX_PAGES && consecutive_empty < 3 {
-                let payload = match fetch_page(&ctx.client, LISTING_URL, page).await {
+                let payload = match fetch_listing_page(ctx, LISTING_URL, page, use_browser).await {
                     Ok(payload) => payload,
                     Err(_) if page > 1 => break,
                     Err(error) => return Err(error),

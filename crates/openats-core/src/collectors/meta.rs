@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::stream::{self, StreamExt};
@@ -39,15 +40,38 @@ impl Collector for MetaCollector {
         AtsType::Meta
     }
 
-    async fn fetch(&self, _ctx: &CollectorContext) -> Result<Vec<Job>> {
-        if !browser::cloak_is_enabled() {
-            browser::cloak_warn_disabled("Meta");
+    async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
+        if !browser::browser_is_enabled() {
+            browser::browser_warn_disabled("Meta");
             return Ok(Vec::new());
         }
         browser::require_browser_transport("Meta")?;
-        Err(AppError::collector(
-            "Meta: browser transport did not initialize.",
-        ))
+        let page = ctx.browser.open_page("Meta").await?;
+        let responses = page
+            .navigate_and_capture_json(
+                LISTING_URL,
+                ctx.timeout,
+                Duration::from_millis(GRAPHQL_SETTLE_MS),
+            )
+            .await;
+        page.close().await;
+        let responses = responses?;
+        let payloads: Vec<Value> = responses
+            .into_iter()
+            .filter_map(|response| serde_json::from_str::<Value>(&response.body).ok())
+            .collect();
+        if payloads.is_empty() {
+            return Err(AppError::collector(
+                "Meta: browser page loaded but no JSON/GraphQL responses were captured.",
+            ));
+        }
+        let jobs = parse_responses(&payloads);
+        if jobs.is_empty() {
+            return Err(AppError::collector(
+                "Meta: captured browser responses contained no job entries.",
+            ));
+        }
+        Ok(jobs)
     }
 
     async fn get_description(&self, ctx: &CollectorContext, job: &Job) -> Result<Option<String>> {
@@ -107,14 +131,19 @@ pub fn iter_job_entries(payload: &Value) -> Vec<&Value> {
     let Some(data) = payload.get("data").and_then(Value::as_object) else {
         return Vec::new();
     };
-    if let Some(jobs) = data
-        .get("job_search_with_featured_jobs")
-        .and_then(Value::as_object)
-        .and_then(|node| node.get("all_jobs"))
-        .and_then(Value::as_array)
-    {
-        if !jobs.is_empty() {
-            return jobs.iter().collect();
+    for key in [
+        "job_search_with_featured_jobs",
+        "job_search_with_featured_jobs_v2",
+    ] {
+        if let Some(jobs) = data
+            .get(key)
+            .and_then(Value::as_object)
+            .and_then(|node| node.get("all_jobs"))
+            .and_then(Value::as_array)
+        {
+            if !jobs.is_empty() {
+                return jobs.iter().collect();
+            }
         }
     }
     for key in ["job_search_results", "jobSearchResults"] {
@@ -337,11 +366,25 @@ pub async fn enrich_detail_descriptions(ctx: &CollectorContext, jobs: &mut [Job]
         return Ok(());
     }
     let client = ctx.client.clone();
+    let browser_ctx = ctx.clone();
     let results: Vec<(usize, Option<String>)> =
         stream::iter(targets.into_iter().map(|(index, url)| {
             let client = client.clone();
+            let browser_ctx = browser_ctx.clone();
             async move {
-                let description = fetch_detail_description(&client, &url).await;
+                let mut description = fetch_detail_description(&client, &url).await;
+                if description.is_none() && browser::browser_is_enabled() {
+                    if let Ok(html) = browser::fetch_page_html(
+                        &browser_ctx.browser,
+                        "Meta",
+                        &url,
+                        browser_ctx.timeout,
+                    )
+                    .await
+                    {
+                        description = description_from_detail_html(&html);
+                    }
+                }
                 (index, description)
             }
         }))

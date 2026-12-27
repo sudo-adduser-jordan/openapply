@@ -6,6 +6,7 @@ use futures_util::stream::{self, StreamExt};
 use reqwest::Method;
 use serde_json::{json, Map, Value};
 
+use crate::collectors::browser;
 use crate::collectors::helpers::{
     html_unescape, parse_iso_datetime, strip_html, truncate_chars, value_to_string,
 };
@@ -456,6 +457,22 @@ async fn fetch_via_smartapply(
 }
 
 async fn fetch_via_fallback(ctx: &CollectorContext, config: &EightfoldConfig) -> Result<Vec<Job>> {
+    if browser::browser_is_enabled() {
+        match fetch_via_browser(ctx, config).await {
+            Ok(jobs) => return Ok(jobs),
+            Err(error) => {
+                openapply_logging::error_fields(
+                    "collector_warning",
+                    json!({
+                        "collector": "eightfold",
+                        "company": config.company_name,
+                        "reason": "browser_fallback_failed",
+                        "message": error.to_string(),
+                    }),
+                );
+            }
+        }
+    }
     let first = fetch_page_fallback(ctx, config, 0).await?;
     let mut seen: HashSet<String> = HashSet::new();
     let mut all_jobs = Vec::new();
@@ -471,6 +488,57 @@ async fn fetch_via_fallback(ctx: &CollectorContext, config: &EightfoldConfig) ->
         offset += PAGE_SIZE;
     }
     Ok(all_jobs)
+}
+
+fn fallback_url(config: &EightfoldConfig, start: usize) -> String {
+    let pairs = [
+        ("domain", config.domain.clone()),
+        ("query", String::new()),
+        ("location", String::new()),
+        ("start", start.to_string()),
+        ("sort_by", "timestamp".to_string()),
+    ];
+    format!(
+        "{}/api/pcsx/search?{}",
+        config.base_url,
+        crate::collectors::helpers::url_encode_query(&pairs)
+    )
+}
+
+async fn fetch_via_browser(ctx: &CollectorContext, config: &EightfoldConfig) -> Result<Vec<Job>> {
+    let page = ctx.browser.open_page("Eightfold").await?;
+    let result = async {
+        page.navigate(&config.base_url, config.timeout).await?;
+        let payload = page
+            .fetch_json(&fallback_url(config, 0), config.timeout)
+            .await?;
+        let data = payload
+            .get("data")
+            .and_then(Value::as_object)
+            .map(|map| Value::Object(map.clone()))
+            .unwrap_or_else(|| json!({}));
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut all_jobs = Vec::new();
+        collect_positions(&page_positions(&data), config, &mut seen, &mut all_jobs);
+        let count = page_count(&data);
+        let mut start = PAGE_SIZE;
+        while start < count {
+            let payload = page
+                .fetch_json(&fallback_url(config, start), config.timeout)
+                .await?;
+            let data = payload
+                .get("data")
+                .and_then(Value::as_object)
+                .map(|map| Value::Object(map.clone()))
+                .unwrap_or_else(|| json!({}));
+            collect_positions(&page_positions(&data), config, &mut seen, &mut all_jobs);
+            start += PAGE_SIZE;
+        }
+        Ok::<Vec<Job>, AppError>(all_jobs)
+    }
+    .await;
+    page.close().await;
+    result
 }
 
 async fn fetch_page_fallback(

@@ -9,6 +9,7 @@ use reqwest::Method;
 use scraper::{Html, Selector};
 use serde_json::Value;
 
+use crate::collectors::browser;
 use crate::collectors::helpers::{parse_iso_datetime, strip_html, truncate_chars};
 use crate::collectors::{Collector, CollectorContext};
 use crate::error::{AppError, Result};
@@ -661,7 +662,15 @@ impl Collector for JazzHrCollector {
         let outcome = fetch_via_httpx(ctx, slug).await?;
         let (html_text, enriched_path) = match outcome {
             ListingOutcome::Text(text) => (text, true),
-            ListingOutcome::Blocked => (fetch_via_fallback(ctx, slug).await?, false),
+            ListingOutcome::Blocked => {
+                let text = if browser::browser_is_enabled() {
+                    let url = LISTING_TEMPLATE.replace("{slug}", slug);
+                    browser::fetch_page_html(&ctx.browser, "JazzHR", &url, ctx.timeout).await?
+                } else {
+                    fetch_via_fallback(ctx, slug).await?
+                };
+                (text, false)
+            }
         };
         let mut jobs = parse_listing(&html_text, slug);
         if enriched_path && ctx.include_descriptions && !jobs.is_empty() {

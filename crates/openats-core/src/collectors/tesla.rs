@@ -59,14 +59,26 @@ impl Collector for TeslaCollector {
                 }
             }
         }
-        if !browser::cloak_is_enabled() {
-            browser::cloak_warn_disabled("Tesla");
+        if !browser::browser_is_enabled() {
+            browser::browser_warn_disabled("Tesla");
             return Ok(Vec::new());
         }
         browser::require_browser_transport("Tesla")?;
-        Err(crate::error::AppError::collector(
-            "Tesla: browser transport did not initialize.",
-        ))
+        let page = ctx.browser.open_page("Tesla").await?;
+        let careers_url = format!("{BASE_URL}{CAREERS_HOME}");
+        let result = async {
+            page.navigate(&careers_url, ctx.timeout).await?;
+            let text = page.fetch_text(&url, ctx.timeout).await?;
+            let payload: Value = serde_json::from_str(&text).map_err(|error| {
+                crate::error::AppError::collector(format!(
+                    "Tesla: browser state endpoint returned invalid JSON: {error}"
+                ))
+            })?;
+            Ok::<Vec<Job>, crate::error::AppError>(parse_payload(&payload))
+        }
+        .await;
+        page.close().await;
+        result
     }
 
     async fn get_description(&self, ctx: &CollectorContext, job: &Job) -> Result<Option<String>> {
@@ -109,13 +121,35 @@ impl Collector for TeslaCollector {
                 }
             }
         }
-        if !browser::cloak_is_enabled() {
+        if !browser::browser_is_enabled() {
             return Ok(None);
         }
         browser::require_browser_transport("Tesla")?;
-        Err(crate::error::AppError::collector(
-            "Tesla: browser transport did not initialize.",
-        ))
+        let page = ctx.browser.open_page("Tesla").await?;
+        let careers_url = format!("{BASE_URL}{CAREERS_HOME}");
+        let result = async {
+            page.navigate(&careers_url, ctx.timeout).await?;
+            let text = page.fetch_text(&url, ctx.timeout).await?;
+            let payload: Value = serde_json::from_str(&text).map_err(|error| {
+                crate::error::AppError::collector(format!(
+                    "Tesla: browser detail endpoint returned invalid JSON: {error}"
+                ))
+            })?;
+            let detail = payload
+                .get("data")
+                .and_then(Value::as_object)
+                .map(|data| Value::Object(data.clone()))
+                .unwrap_or(payload);
+            let description = format_description(&detail);
+            if description.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(description))
+            }
+        }
+        .await;
+        page.close().await;
+        result
     }
 
     async fn enrich_descriptions(&self, ctx: &CollectorContext, jobs: &mut Vec<Job>) -> Result<()> {

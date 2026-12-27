@@ -60,6 +60,8 @@ pub mod workable;
 pub mod workday;
 pub mod ycombinator;
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 
 use crate::error::{AppError, Result};
@@ -79,6 +81,7 @@ pub struct CollectorContext {
     pub company: CompanyTarget,
     pub include_descriptions: bool,
     pub timeout: std::time::Duration,
+    pub browser: Arc<browser::BrowserRuntime>,
 }
 
 impl CollectorContext {
@@ -88,7 +91,13 @@ impl CollectorContext {
             company,
             include_descriptions: true,
             timeout: std::time::Duration::from_secs(30),
+            browser: Arc::new(browser::BrowserRuntime::new()),
         }
+    }
+
+    pub fn with_browser(mut self, browser: Arc<browser::BrowserRuntime>) -> Self {
+        self.browser = browser;
+        self
     }
 }
 

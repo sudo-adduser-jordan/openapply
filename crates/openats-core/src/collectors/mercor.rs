@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 
+use crate::collectors::browser;
 use crate::collectors::helpers::{as_f64, parse_iso_datetime, slugify, truncate_chars};
 use crate::collectors::{Collector, CollectorContext};
 use crate::error::{AppError, Result};
@@ -37,37 +38,69 @@ impl Collector for MercorCollector {
     }
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
-        let response = ctx.client.get_with_headers(API_URL, headers()).await?;
-        let payload = response.json::<Value>().await.map_err(|_| {
-            AppError::collector(format!("malformed JSON for mercor: {}", ctx.company.slug))
-        })?;
-        let listings = payload
-            .get("listings")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut jobs = Vec::new();
-        for item in listings {
-            let Some(object) = item.as_object() else {
-                continue;
-            };
-            let Some(job) = parse_listing(object) else {
-                continue;
-            };
-            let key = job.ats_id.clone().unwrap_or_default();
-            if seen.contains(&key) {
-                continue;
-            }
-            if job.ats_id.is_none() {
-                continue;
-            }
-            seen.insert(key);
-            jobs.push(job);
+        let direct = async {
+            let response = ctx.client.get_with_headers(API_URL, headers()).await?;
+            let payload = response.json::<Value>().await.map_err(|_| {
+                AppError::collector(format!("malformed JSON for mercor: {}", ctx.company.slug))
+            })?;
+            Ok::<Value, AppError>(payload)
         }
-        Ok(jobs)
+        .await;
+        let payload = match direct {
+            Ok(payload) => payload,
+            Err(error) => {
+                if !browser::browser_is_enabled() {
+                    return Err(error);
+                }
+                openapply_logging::error_fields(
+                    "collector_warning",
+                    serde_json::json!({
+                        "collector": "mercor",
+                        "reason": "browser_fallback",
+                        "message": error.to_string(),
+                    }),
+                );
+                let page = ctx.browser.open_page("Mercor").await?;
+                let result = async {
+                    page.navigate(WORK_BASE_URL, ctx.timeout).await?;
+                    page.fetch_json(API_URL, ctx.timeout).await
+                }
+                .await;
+                page.close().await;
+                result?
+            }
+        };
+        Ok(parse_payload(&payload))
     }
+}
+
+fn parse_payload(payload: &Value) -> Vec<Job> {
+    let listings = payload
+        .get("listings")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut jobs = Vec::new();
+    for item in listings {
+        let Some(object) = item.as_object() else {
+            continue;
+        };
+        let Some(job) = parse_listing(object) else {
+            continue;
+        };
+        let key = job.ats_id.clone().unwrap_or_default();
+        if seen.contains(&key) {
+            continue;
+        }
+        if job.ats_id.is_none() {
+            continue;
+        }
+        seen.insert(key);
+        jobs.push(job);
+    }
+    jobs
 }
 
 pub fn create() -> Box<dyn Collector> {

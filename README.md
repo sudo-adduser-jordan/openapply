@@ -40,6 +40,22 @@ Rust tests for the parser and cache do not require WebKitGTK:
 cargo test -p openapply-core
 ```
 
+### Browser-backed collectors
+
+Some collectors need a Chromium/CDP runtime for JavaScript-rendered pages or WAF challenges (Meta, Tesla, and optional fallbacks for Avature, InfoJobs, JazzHR, Eightfold, and Mercor). OpenApply launches Chromium headless with an isolated temporary profile when needed.
+
+On Arch Linux:
+
+```sh
+sudo pacman -S --needed chromium
+```
+
+Runtime configuration:
+
+- `OPENATS_CHROMIUM_BIN` overrides the Chromium executable path (default auto-detection checks `/usr/bin/chromium` and `PATH`).
+- `OPENATS_CDP_URL` connects to an existing or hosted CDP endpoint (`http://127.0.0.1:9222`, `ws://...`, or `wss://...`).
+- `OPENATS_DISABLE_BROWSER=1` disables browser-backed fallbacks.
+
 Useful Taskfile entry points: `task dev`, `task build`, `task test`, `task test-rust`, and `task check`.
 
 ## Project layout

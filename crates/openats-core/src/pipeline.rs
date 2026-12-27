@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch, Mutex};
 use tokio_util::sync::CancellationToken;
 
+use crate::collectors::browser::BrowserRuntime;
 use crate::collectors::registry::get_collector;
 use crate::collectors::{CollectorContext, CompanyTarget};
 use crate::database::Database;
@@ -161,6 +162,7 @@ async fn fetch_company(
     item: &JobToCollect,
     limiters: &Arc<Mutex<HashMap<AtsType, TokenBucket>>>,
     include_descriptions: bool,
+    browser: &Arc<BrowserRuntime>,
 ) -> Result<Vec<Job>> {
     {
         let mut map = limiters.lock().await;
@@ -176,7 +178,8 @@ async fn fetch_company(
         slug: item.slug.clone(),
         name: item.name.clone(),
         url: item.url.clone(),
-    });
+    })
+    .with_browser(browser.clone());
     ctx.include_descriptions = include_descriptions;
     let mut jobs = collector.fetch(&ctx).await?;
     if include_descriptions {
@@ -202,6 +205,7 @@ pub async fn run_pipeline(
     let start = std::time::Instant::now();
     let total = items.len();
     let limiters = Arc::new(Mutex::new(HashMap::new()));
+    let browser = Arc::new(BrowserRuntime::new());
     let progress_state = Arc::new(StdMutex::new(PipelineProgress {
         total,
         paused: pause.is_paused(),
@@ -272,12 +276,13 @@ pub async fn run_pipeline(
             let limiters = limiters.clone();
             let pause = pause.clone();
             let cancel = cancel.clone();
+            let browser = browser.clone();
             async move {
                 pause.wait_if_paused(&cancel).await;
                 if cancel.is_cancelled() {
                     return (item, None);
                 }
-                let result = fetch_company(&item, &limiters, include_descriptions).await;
+                let result = fetch_company(&item, &limiters, include_descriptions, &browser).await;
                 (item, Some(result))
             }
         }))
@@ -313,7 +318,7 @@ pub async fn run_pipeline(
                 cancelled = true;
                 break;
             }
-            let result = fetch_company(&item, &limiters, include_descriptions).await;
+            let result = fetch_company(&item, &limiters, include_descriptions, &browser).await;
             let mut error = None;
             match result {
                 Ok(jobs) => {
@@ -332,6 +337,7 @@ pub async fn run_pipeline(
         }
     }
     drop(sender);
+    browser.shutdown().await;
     let persisted = writer.await.unwrap_or(0);
     {
         let _guard = recent_parquet_lock()

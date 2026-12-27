@@ -7,6 +7,7 @@ use futures_util::stream::{self, StreamExt};
 use regex::Regex;
 use reqwest::Method;
 
+use crate::collectors::browser;
 use crate::collectors::helpers::{html_unescape, normalize_whitespace, truncate_chars};
 use crate::collectors::{Collector, CollectorContext};
 use crate::error::{AppError, Result};
@@ -126,7 +127,7 @@ impl Collector for AvatureCollector {
             Err(AvatureFetchError::Other(err)) => return Err(err),
         }
 
-        fetch_via_browserbase_optional(&base).await
+        fetch_via_browser_optional(ctx, &base, &company).await
     }
 
     async fn get_description(&self, ctx: &CollectorContext, job: &Job) -> Result<Option<String>> {
@@ -550,46 +551,67 @@ async fn fetch_via_fallback(
     Ok(all_jobs)
 }
 
-async fn fetch_via_browserbase_optional(base: &str) -> Result<Vec<Job>> {
-    if std::env::var("OPENATS_DISABLE_BROWSERBASE")
-        .map(|value| !value.is_empty())
-        .unwrap_or(false)
-    {
+async fn fetch_via_browser_optional(
+    ctx: &CollectorContext,
+    base: &str,
+    company: &str,
+) -> Result<Vec<Job>> {
+    if !browser::browser_is_enabled() {
         openapply_logging::error_fields(
             "collector_warning",
             serde_json::json!({
                 "collector": "avature",
                 "base": base,
-                "reason": "browserbase_disabled",
-                "message": "406-blocked and OPENATS_DISABLE_BROWSERBASE is set; skipping tenant",
+                "reason": "browser_unavailable",
+                "message": "406-blocked and no browser runtime is configured; skipping tenant",
             }),
         );
         return Ok(Vec::new());
     }
-    let api_key = std::env::var("BROWSERBASE_API_KEY").unwrap_or_default();
-    let project_id = std::env::var("BROWSERBASE_PROJECT_ID").unwrap_or_default();
-    if api_key.is_empty() || project_id.is_empty() {
-        openapply_logging::error_fields(
-            "collector_warning",
-            serde_json::json!({
-                "collector": "avature",
-                "base": base,
-                "reason": "browserbase_missing_credentials",
-                "message": "406-blocked; BROWSERBASE_API_KEY and BROWSERBASE_PROJECT_ID are not configured; skipping tenant",
-            }),
-        );
-        return Ok(Vec::new());
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut all_jobs = Vec::new();
+    let page_size = page_size(base);
+    for page_num in 0..MAX_PAGES {
+        let offset = page_num * page_size;
+        let list_url = paginated_search_url(base, offset);
+        let html_text =
+            match browser::fetch_page_html(&ctx.browser, "Avature", &list_url, ctx.timeout).await {
+                Ok(html) => html,
+                Err(error) => {
+                    if page_num == 0 {
+                        return Err(error);
+                    }
+                    break;
+                }
+            };
+        let page_jobs = parse_page(&html_text, base, company);
+        let page_count = page_jobs.len();
+        let new_jobs: Vec<Job> = page_jobs
+            .into_iter()
+            .filter(|job| {
+                !job.ats_id
+                    .as_ref()
+                    .map(|id| seen.contains(id))
+                    .unwrap_or(false)
+            })
+            .collect();
+        if new_jobs.is_empty() {
+            break;
+        }
+        for job in &new_jobs {
+            if let Some(id) = &job.ats_id {
+                seen.insert(id.clone());
+            }
+        }
+        all_jobs.extend(new_jobs);
+        if page_count < page_size {
+            break;
+        }
     }
-    openapply_logging::error_fields(
-        "collector_warning",
-        serde_json::json!({
-            "collector": "avature",
-            "base": base,
-            "reason": "browser_session_unavailable",
-            "message": "406-blocked and no browser session is available; skipping tenant",
-        }),
-    );
-    Ok(Vec::new())
+    if ctx.include_descriptions {
+        enrich_jobs(ctx, &mut all_jobs).await;
+    }
+    Ok(all_jobs)
 }
 
 async fn fetch_detail_html(client: &HttpClient, url: &str) -> Option<String> {
