@@ -184,21 +184,6 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
         [companies, excludeCompanies, locations, remoteOnly, minSalary, experience, watchlistOnly],
     )
 
-    const cycleCompany = (name: string) => {
-        const inc = new Set(companies)
-        const exc = new Set(excludeCompanies)
-        if (inc.has(name)) {
-            inc.delete(name)
-            exc.add(name)
-        } else if (exc.has(name)) {
-            exc.delete(name)
-        } else {
-            inc.add(name)
-        }
-        setCompanies(Array.from(inc))
-        setExcludeCompanies(Array.from(exc))
-    }
-
     const handleSearchKeyDown = useCallback(
         (e: React.KeyboardEvent<HTMLInputElement>) => {
             if (e.key !== 'Enter') return
@@ -581,10 +566,7 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
                             index={i}
                             currentPage={currentPage}
                             pageSize={PAGE_SIZE}
-                            companies={companies}
-                            excludeCompanies={excludeCompanies}
                             hideCompanyName={hideCompanyName}
-                            onCycleCompany={cycleCompany}
                             now={now}
                         />
                     ))

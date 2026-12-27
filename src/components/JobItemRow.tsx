@@ -13,10 +13,7 @@ interface JobItemRowProps {
     index: number
     currentPage: number
     pageSize: number
-    companies: string[]
-    excludeCompanies: string[]
     hideCompanyName?: boolean
-    onCycleCompany: (name: string) => void
     now?: number
 }
 
@@ -25,19 +22,13 @@ export function JobItemRow({
     index,
     currentPage,
     pageSize,
-    companies,
-    excludeCompanies,
     hideCompanyName = false,
-    onCycleCompany,
     now,
 }: JobItemRowProps) {
     const uniqueKey = `${job.ats_id || job.id || 'unknown'}-${(currentPage - 1) * pageSize + index}`
     const formattedDate = now ? formatJobDate(job, new Date(now)) : formatJobDate(job)
     const salary = formatSalary(job)
     const experience = formatExperience(job.experience)
-    const compIncluded = companies.includes(job.company)
-    const compExcluded = excludeCompanies.includes(job.company)
-
     return (
         <div
             key={uniqueKey}
@@ -61,32 +52,6 @@ export function JobItemRow({
                 <div className='mt-0.5 flex min-w-0 items-center gap-1.5 text-[12.5px] text-[var(--ink-mute)]'>
                     {!hideCompanyName && (
                         <span className='contents max-sm:hidden'>
-                            <button
-                                type='button'
-                                onClick={(e) => {
-                                    e.preventDefault()
-                                    e.stopPropagation()
-                                    onCycleCompany(job.company)
-                                }}
-                                title={
-                                    compIncluded
-                                        ? 'Including this company — click to exclude'
-                                        : compExcluded
-                                          ? 'Excluding this company — click to clear'
-                                          : 'Include this company in the filters'
-                                }
-                                aria-label='Include or exclude this company'
-                                className={clsx(
-                                    'grid size-4 shrink-0 place-items-center rounded-[4px] border text-[11px] font-semibold leading-none transition-colors',
-                                    compIncluded
-                                        ? 'border-[var(--violet-solid)] bg-[var(--violet-solid)] text-white'
-                                        : compExcluded
-                                          ? 'border-[#ef4444] bg-[#ef4444] text-white'
-                                          : 'border-[var(--line-strong)] text-[var(--ink-mute)] opacity-0 hover:text-[var(--ink)] group-hover:opacity-100',
-                                )}
-                            >
-                                {compIncluded ? '✓' : compExcluded ? '−' : '+'}
-                            </button>
                             <Link
                                 to={`/jobs?companies=${encodeURIComponent(job.company)}`}
                                 className='shrink-0 font-medium uppercase tracking-wide no-underline transition-colors hover:text-[var(--violet-deep)]'
