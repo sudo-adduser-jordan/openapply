@@ -47,7 +47,7 @@ npm run typecheck
 
 Pushing a `v*` tag runs `.github/workflows/release.yml` on `windows-latest`, builds the NSIS installer with `--bundles nsis`, and attaches `OpenApply_<version>_x64-setup.exe` plus `SHA256SUMS.txt` to the GitHub Release. The workflow can also be run manually to produce a downloadable workflow artifact without publishing a release.
 
-Before tagging, keep the version in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` in sync:
+Record user-facing changes in [CHANGELOG.md](CHANGELOG.md). Before tagging, keep the version in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` in sync:
 
 ```sh
 git tag v0.2.0
