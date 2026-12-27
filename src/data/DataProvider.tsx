@@ -58,7 +58,7 @@ function useResource<T>(loader: () => Promise<T>, resource: string): Resource<T>
         return () => {
             cancelled = true
         }
-    }, [loader, attempt])
+    }, [loader, attempt, resource])
 
     const retry = useCallback(() => {
         setState((previous) => ({ ...previous, loading: true, error: null }))
@@ -81,7 +81,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const ats = useResource(atsLoader, 'ats')
 
     const jobsLoadingRef = useRef(jobs.loading)
-    jobsLoadingRef.current = jobs.loading
+    const retryJobs = jobs.retry
+
+    useEffect(() => {
+        jobsLoadingRef.current = jobs.loading
+    }, [jobs.loading])
 
     useEffect(() => {
         if (IS_STATIC_PARQUET) return
@@ -101,7 +105,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
                     return
                 }
                 lastRefreshAt = Date.now()
-                jobs.retry()
+                retryJobs()
             }, delay)
         }
 
@@ -133,7 +137,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
             unlisten?.()
             if (refreshTimer !== null) clearTimeout(refreshTimer)
         }
-    }, [jobs.retry])
+    }, [retryJobs])
 
     useEffect(() => {
         if (IS_STATIC_PARQUET) return
@@ -147,14 +151,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
             if (document.visibilityState === 'visible') {
                 void resumeOpenatsFromBackground()
                     .then((resumed) => {
-                        if (resumed) jobs.retry()
+                        if (resumed) retryJobs()
                     })
                     .catch(() => undefined)
             }
         }
         document.addEventListener('visibilitychange', handleVisibilityChange)
         return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
-    }, [jobs.retry])
+    }, [retryJobs])
 
     const value = useMemo(
         () => ({ jobs, watchlists, companies, ats }),

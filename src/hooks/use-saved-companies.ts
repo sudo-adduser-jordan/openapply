@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import type { WatchlistMeta, WatchlistItem, UseSavedCompaniesReturn } from '@/types'
 import { logError } from '@/lib/logger'
 
@@ -199,23 +199,18 @@ function isInList(name: string, listId: string): boolean {
 }
 
 export function useSavedCompanies(): UseSavedCompaniesReturn {
-    const [savedCompanies, setSavedCompanies] = useState<WatchlistItem[]>([])
-    const [savedCompanyNames, setSavedCompanyNames] = useState<string[]>([])
-    const [watchlists, setWatchlists] = useState<WatchlistMeta[]>([])
-    const [activeListId, setActiveListIdState] = useState<string>(DEFAULT_LIST_ID)
+    const [savedCompanies, setSavedCompanies] = useState<WatchlistItem[]>(() => getSavedCompanies())
+    const savedCompanyNames = useMemo(() => savedCompanies.map((c) => c.name), [savedCompanies])
+    const [watchlists, setWatchlists] = useState<WatchlistMeta[]>(() => getWatchlists())
+    const [activeListId, setActiveListIdState] = useState<string>(() => getActiveListId())
     const [isLoading] = useState(false)
 
     const refresh = useCallback(() => {
-        const companies = getSavedCompanies()
-        setSavedCompanies(companies)
-        setSavedCompanyNames(companies.map((c) => c.name))
+        setSavedCompanies(getSavedCompanies())
         setWatchlists(getWatchlists())
     }, [])
 
     useEffect(() => {
-        refresh()
-        setActiveListIdState(getActiveListId())
-
         const handleStorageChange = (e: StorageEvent) => {
             if (e.key === 'saved-companies' || e.key === 'saved-companies-active-list') {
                 refresh()
@@ -272,7 +267,6 @@ export function useSavedCompanies(): UseSavedCompaniesReturn {
     const clearAll = useCallback(() => {
         clearAllSavedCompanies()
         setSavedCompanies([])
-        setSavedCompanyNames([])
         setWatchlists(getWatchlists())
     }, [])
 

@@ -1,8 +1,8 @@
 ;(function () {
-    var stored = null
+    var stored
     try {
         stored = localStorage.getItem('theme')
-    } catch (error) {
+    } catch {
         stored = null
     }
     if (stored !== 'light' && stored !== 'dark') {
@@ -18,7 +18,7 @@
     if (!resolved) {
         try {
             resolved = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
-        } catch (error) {
+        } catch {
             resolved = 'dark'
         }
     }

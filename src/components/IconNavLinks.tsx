@@ -22,11 +22,6 @@ const VIOLET_ITEM = {
     iconClass: 'text-[color:var(--violet)] transition-colors group-hover:text-[color:var(--violet-deep)]',
     hoverClass: 'hover:bg-[color:var(--violet-tint)] hover:text-[color:var(--violet-deep)]',
 }
-const INK_ITEM = {
-    iconClass: 'text-[color:var(--ink)]',
-    hoverClass: 'hover:bg-[color:var(--paper-3)] hover:text-[color:var(--ink)]',
-}
-
 const NAV_ITEMS: NavItem[] = [
     {
         label: 'Jobs',

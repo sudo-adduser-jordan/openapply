@@ -1,7 +1,7 @@
 'use client'
 
 import { Link } from 'react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { SaveCompanyButton } from '@/components/SaveCompanyButton'
 import { generateCompanySlug } from '@/utils/format'
 import type { JobMarker } from '@/types'
@@ -23,18 +23,15 @@ export function WatchlistCompanyCard({ name, allJobs, activeCategory }: Watchlis
         return allJobs.filter((j) => j.company === name).slice(0, JOBS_PER_PAGE)
     }, [allJobs, name, activeCategory])
 
-    const [recent, setRecent] = useState(false)
-    useEffect(() => {
-        const now = Date.now()
+    const [now] = useState(() => Date.now())
+    const recent = useMemo(() => {
         const cutoff = now - RECENT_DAYS * 24 * 60 * 60 * 1000
-        setRecent(
-            allJobs.some((job) => {
-                if (job.company !== name || !job.posted_at) return false
-                const t = new Date(job.posted_at).getTime()
-                return !isNaN(t) && t >= cutoff && t <= now
-            }),
-        )
-    }, [allJobs, name])
+        return allJobs.some((job) => {
+            if (job.company !== name || !job.posted_at) return false
+            const t = new Date(job.posted_at).getTime()
+            return !isNaN(t) && t >= cutoff && t <= now
+        })
+    }, [allJobs, name, now])
 
     return (
         <div className='group flex items-center justify-between gap-1 rounded-lg border border-[var(--line)] bg-[var(--paper-3)] px-3 py-2 hover:bg-[var(--hover-bg)] transition-colors'>

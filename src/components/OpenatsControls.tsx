@@ -238,7 +238,7 @@ export function OpenatsControls({
         }
     }
 
-    const activeJobs = collections?.active ?? []
+    const activeJobs = useMemo(() => collections?.active ?? [], [collections?.active])
     const collectionActive = activeJobs.length > 0 || Boolean(progress && !progress.done)
     const paused =
         activeJobs.length > 0

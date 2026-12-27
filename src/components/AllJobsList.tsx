@@ -150,10 +150,7 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
     const [localSearchText, setLocalSearchText, debouncedSearchText] = useSyncedSearchParam('search')
     const [sortBy, setSortBy] = useState<SortOption>('recent')
     const [isPending, startTransition] = useTransition()
-    const [now, setNow] = useState<number>(nowProp ?? 0)
-    useEffect(() => {
-        if (nowProp === undefined) setNow(Date.now())
-    }, [nowProp])
+    const [now] = useState<number>(() => nowProp ?? Date.now())
     const [filterOpen, setFilterOpen] = useState(false)
     const [companies, setCompanies] = useQueryState('companies', COMPANIES_PARSER)
     const [excludeCompanies, setExcludeCompanies] = useQueryState('exclude', EXCLUDE_COMPANIES_PARSER)
