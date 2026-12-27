@@ -256,6 +256,10 @@ pub async fn validate_companies(
     validate_company_urls(db, workers, dry_run, &client).await
 }
 
+pub fn drop_jobs(db: &Database) -> Result<usize> {
+    db.clear_jobs()
+}
+
 pub fn dump_recent(db: &Database, parquet_dir: &Path) -> Result<DumpSummary> {
     let rows = db.dump_jobs_recent(parquet_dir)?;
     Ok(DumpSummary {

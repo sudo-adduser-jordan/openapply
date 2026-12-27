@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
     cancelOpenatsCollection,
+    dropJobs,
     dumpOpenats,
     pauseOpenatsCollection,
     resumeOpenatsCollection,
@@ -13,6 +14,7 @@ import { useOpenatsProgress } from '@/hooks/useOpenatsProgress'
 import type { SqliteTableRow, WatchlistCategory } from '@/types'
 import { isImeComposing } from '@/lib/keyboard'
 import { CollectionProgress } from './CollectionProgress'
+import { ConfirmDialog } from './ConfirmDialog'
 
 function errorMessage(error: unknown): string {
     if (typeof error === 'string') return error
@@ -62,6 +64,7 @@ export function OpenatsControls({
     const [busy, setBusy] = useState(false)
     const [adding, setAdding] = useState(false)
     const [controlBusy, setControlBusy] = useState(false)
+    const [dropConfirmOpen, setDropConfirmOpen] = useState(false)
 
     const companyDirectory = useMemo(() => {
         const seen = new Set<string>()
@@ -324,6 +327,21 @@ export function OpenatsControls({
         }
     }
 
+    async function dropAllJobs() {
+        setDropConfirmOpen(false)
+        setBusy(true)
+        setMessage(null)
+        try {
+            const removed = await dropJobs()
+            onDataChanged?.()
+            setMessage(`Dropped ${removed.toLocaleString()} jobs`)
+        } catch (error) {
+            setMessage(errorMessage(error))
+        } finally {
+            setBusy(false)
+        }
+    }
+
     async function runAction(action: () => Promise<unknown>, label: string) {
         setBusy(true)
         setMessage(null)
@@ -572,6 +590,14 @@ export function OpenatsControls({
                 >
                     Dump recent
                 </button>
+                <button
+                    type='button'
+                    disabled={busy}
+                    onClick={() => setDropConfirmOpen(true)}
+                    className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
+                >
+                    Drop jobs
+                </button>
             </div>
 
             {activeJobs.length === 0 && progress && !progress.done && (
@@ -641,6 +667,13 @@ export function OpenatsControls({
                 </p>
             )}
             {message && <p className='mt-2 text-xs text-[var(--ink-soft)]'>{message}</p>}
+            <ConfirmDialog
+                open={dropConfirmOpen}
+                onConfirm={dropAllJobs}
+                onCancel={() => setDropConfirmOpen(false)}
+                message='Drop all jobs? This deletes every collected job from the database.'
+                confirmLabel='Drop jobs'
+            />
         </section>
     )
 }

@@ -193,6 +193,37 @@ fn database_roundtrip_and_parquet_export() {
 }
 
 #[test]
+fn clear_jobs_removes_all_jobs_and_recent_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::new(dir.path().join("openats.db"));
+    db.initialize().unwrap();
+    let mut first = Job::new(
+        "https://example.test/jobs/1",
+        "Engineer",
+        "Acme",
+        AtsType::Greenhouse,
+        Some("1".to_string()),
+    );
+    first.posted_at = Some(openats_core::models::now_iso());
+    let mut second = Job::new(
+        "https://example.test/jobs/2",
+        "Developer",
+        "Acme",
+        AtsType::Greenhouse,
+        Some("2".to_string()),
+    );
+    second.posted_at = Some(openats_core::models::now_iso());
+    db.insert_jobs(&[first, second]).unwrap();
+    assert_eq!(db.read_jobs().unwrap().len(), 2);
+    assert_eq!(db.read_recent_jobs().unwrap().len(), 2);
+
+    assert_eq!(db.clear_jobs().unwrap(), 2);
+    assert!(db.read_jobs().unwrap().is_empty());
+    assert!(db.read_recent_jobs().unwrap().is_empty());
+    assert_eq!(db.clear_jobs().unwrap(), 0);
+}
+
+#[test]
 fn seeds_companies_watchlists_and_ats_without_jobs() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::new(dir.path().join("openats.db"));

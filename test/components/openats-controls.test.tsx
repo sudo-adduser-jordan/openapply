@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { OpenatsControls } from '@/components/OpenatsControls'
 import {
     cancelOpenatsCollection,
+    dropJobs,
     getOpenatsCollections,
     pauseOpenatsCollection,
     resumeOpenatsCollection,
@@ -42,6 +43,7 @@ vi.mock('@/lib/backend', () => ({
     pauseOpenatsCollection: vi.fn(),
     resumeOpenatsCollection: vi.fn(),
     dumpOpenats: vi.fn(),
+    dropJobs: vi.fn(),
     getOpenatsStatus: vi.fn().mockResolvedValue({
         preview: {
             companyCount: 1,
@@ -421,6 +423,35 @@ describe('OpenatsControls', () => {
         await waitFor(() => {
             expect(cancelOpenatsCollection).toHaveBeenCalledWith(2)
         })
+    })
+
+    it('confirms before dropping jobs and refreshes data afterwards', async () => {
+        const onDataChanged = vi.fn()
+        vi.mocked(dropJobs).mockResolvedValue(3)
+        render(<OpenatsControls companies={companies} onDataChanged={onDataChanged} />)
+
+        fireEvent.click(screen.getByRole('button', { name: 'Drop jobs' }))
+        let dialog = screen.getByRole('dialog', {
+            name: 'Drop all jobs? This deletes every collected job from the database.',
+        })
+        expect(dialog).toHaveAttribute('open')
+        expect(dropJobs).not.toHaveBeenCalled()
+
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+        expect(dialog).not.toHaveAttribute('open')
+        expect(dropJobs).not.toHaveBeenCalled()
+
+        fireEvent.click(screen.getByRole('button', { name: 'Drop jobs' }))
+        dialog = screen.getByRole('dialog', {
+            name: 'Drop all jobs? This deletes every collected job from the database.',
+        })
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Drop jobs' }))
+
+        await waitFor(() => {
+            expect(dropJobs).toHaveBeenCalledTimes(1)
+        })
+        expect(onDataChanged).toHaveBeenCalledTimes(1)
+        expect(await screen.findByText('Dropped 3 jobs')).toBeInTheDocument()
     })
 
     it('clears the selection when the company input changes', () => {

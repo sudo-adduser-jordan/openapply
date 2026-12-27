@@ -97,6 +97,10 @@ export async function validateJobs(workers = 16, dryRun = false): Promise<Openat
     return invoke<OpenatsValidationSummary>('openats_validate_jobs', { workers, dryRun })
 }
 
+export async function dropJobs(): Promise<number> {
+    return invoke<number>('openats_drop_jobs')
+}
+
 export async function dumpOpenats(kind: string, args: string[] = []): Promise<OpenatsDumpSummary> {
     return invoke<OpenatsDumpSummary>('openats_dump', { kind, args })
 }

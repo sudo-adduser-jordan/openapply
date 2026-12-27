@@ -19,6 +19,7 @@ const backend = vi.hoisted(() => ({
     cancelOpenatsCollection: vi.fn(),
     collectCompany: vi.fn(),
     dumpOpenats: vi.fn(),
+    dropJobs: vi.fn(),
     getOpenatsStatus: vi.fn(),
     loadOpenatsDatabase: vi.fn(),
     validateJobs: vi.fn(),

@@ -1320,6 +1320,31 @@ async fn openats_validate_jobs(
 }
 
 #[tauri::command]
+async fn openats_drop_jobs(state: State<'_, OpenatsState>) -> Result<usize, String> {
+    let mut event = WideEvent::start("openats_drop_jobs");
+    let result = async {
+        let _guard = begin_mutation(state.inner()).await?;
+        let db = open_database().await?;
+        tauri::async_runtime::spawn_blocking(move || {
+            operations::drop_jobs(&db).map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    .await;
+    match &result {
+        Ok(rows) => {
+            event.set("rows", *rows as u64).success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
+}
+
+#[tauri::command]
 async fn openats_dump(
     state: State<'_, OpenatsState>,
     kind: String,
@@ -1516,6 +1541,7 @@ pub fn run() {
             openats_cancel,
             openats_discover_verify,
             openats_validate_jobs,
+            openats_drop_jobs,
             openats_dump,
             open_external,
             log_frontend_event

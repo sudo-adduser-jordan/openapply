@@ -511,6 +511,15 @@ impl Database {
         Ok(count as usize)
     }
 
+    pub fn clear_jobs(&self) -> Result<usize> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction()?;
+        let removed = transaction.execute(schema::DELETE_JOBS, [])?;
+        transaction.execute(schema::DELETE_JOBS_RECENT, [])?;
+        transaction.commit()?;
+        Ok(removed)
+    }
+
     pub fn dump_jobs_recent(&self, parquet_dir: &Path) -> Result<usize> {
         let connection = self.connect()?;
         connection.execute_batch(schema::DELETE_JOBS_RECENT_STALE)?;
