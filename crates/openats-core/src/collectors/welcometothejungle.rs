@@ -238,10 +238,16 @@ fn parse_hit(hit: &Value, company_slug: &str, language: &str) -> Job {
         }
         _ => slug_object_id(hit),
     };
-    let org_ref_for_url = org_ref.as_deref().unwrap_or("None");
-    let url = format!(
-        "https://www.welcometothejungle.com/{language}/companies/{org_ref_for_url}/jobs/{slug}"
-    );
+    let org_slug = org_value
+        .and_then(Value::as_object)
+        .and_then(|object| object.get("slug"))
+        .filter(|value| is_truthy(value))
+        .and_then(|value| value_to_string(Some(value)))
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| company_slug.to_string());
+    let _ = org_ref;
+    let url =
+        format!("https://www.welcometothejungle.com/{language}/companies/{org_slug}/jobs/{slug}");
 
     let currency = hit.get("salary_currency").and_then(Value::as_str);
     let salary_summary = compose_salary_summary(salary_min, salary_max, currency);
@@ -353,7 +359,6 @@ fn remote_to_bool(value: Option<&Value>) -> Option<bool> {
     let normalized = value.trim().to_lowercase();
     match normalized.as_str() {
         "full" | "fulltime" | "full_remote" => Some(true),
-        "partial" | "punctual" | "occasional" | "punctually" => Some(true),
         "no" | "none" | "" => Some(false),
         _ => None,
     }

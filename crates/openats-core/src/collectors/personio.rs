@@ -53,11 +53,12 @@ impl Collector for PersonioCollector {
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
         let base = resolve_base_url(&ctx.company.slug);
         let mut last_error = false;
+        let mut answered = false;
         let mut jobs: Vec<Job> = Vec::new();
         for path in ENDPOINTS {
             let url = format!("{base}{path}");
             let options = RequestOptions {
-                max_retries: 1,
+                max_retries: 3,
                 allow_not_found: true,
                 ..Default::default()
             };
@@ -80,6 +81,7 @@ impl Collector for PersonioCollector {
                 Ok(payload) => payload,
                 Err(_) => continue,
             };
+            answered = true;
             let items = normalize_items(&payload);
             if !items.is_empty() {
                 jobs = items
@@ -92,7 +94,7 @@ impl Collector for PersonioCollector {
         if !jobs.is_empty() {
             return Ok(jobs);
         }
-        if last_error {
+        if last_error || !answered {
             return Err(AppError::not_found(format!(
                 "Personio tenant {} did not respond on any known endpoint",
                 ctx.company.slug

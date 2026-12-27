@@ -59,7 +59,7 @@ impl Collector for SmartRecruitersCollector {
             let offset_value = offset.to_string();
             let options = RequestOptions {
                 params: form_params(&[("limit", "100"), ("offset", offset_value.as_str())]),
-                max_retries: 1,
+                max_retries: 3,
                 ..Default::default()
             };
             let response = ctx.client.request(Method::GET, &url, options).await?;
@@ -190,19 +190,14 @@ fn format_location(location: &Map<String, Value>) -> Option<String> {
 }
 
 fn country_name_to_iso(country: &str) -> Option<String> {
-    let key = country.trim().to_lowercase();
-    if key.is_empty() {
+    let trimmed = country.trim();
+    if trimmed.is_empty() {
         return None;
     }
-    if key.chars().count() == 2 {
-        if key == "uk" {
-            Some("GB".to_string())
-        } else {
-            None
-        }
-    } else {
-        crate::countries::infer_country_iso(Some(key.as_str()))
+    if trimmed.eq_ignore_ascii_case("uk") {
+        return Some("GB".to_string());
     }
+    crate::countries::infer_country_iso(Some(trimmed))
 }
 
 fn infer_country_from_location(location: &Map<String, Value>) -> Option<String> {

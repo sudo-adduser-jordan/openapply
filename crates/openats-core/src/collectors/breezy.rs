@@ -145,6 +145,20 @@ fn format_location(value: Option<&Value>) -> Option<String> {
 
 fn extract_is_remote(value: Option<&Value>) -> Option<bool> {
     let location = value?.as_object()?;
+    if let Some(label) = location
+        .get("remote_details")
+        .and_then(Value::as_object)
+        .and_then(|details| details.get("value"))
+        .and_then(Value::as_str)
+    {
+        let lower = label.trim().to_lowercase();
+        if lower == "hybrid" {
+            return None;
+        }
+        if lower == "remote" {
+            return Some(true);
+        }
+    }
     match location.get("is_remote") {
         Some(Value::Bool(flag)) => Some(*flag),
         _ => None,

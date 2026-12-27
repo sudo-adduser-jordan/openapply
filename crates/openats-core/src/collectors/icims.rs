@@ -14,7 +14,7 @@ use crate::error::{AppError, Result};
 use crate::http::{header_map, RequestOptions};
 use crate::models::{AtsType, EmploymentType, Job};
 
-const MAX_PAGES: usize = 200;
+const MAX_PAGES: usize = 2_000;
 const DETAIL_CONCURRENCY: usize = 8;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -145,7 +145,6 @@ async fn fetch_page(ctx: &CollectorContext, base_url: &str, page: usize) -> Resu
         ],
         max_retries: 3,
         retry_base_delay: 1.5,
-        retryable_statuses: vec![429],
         ..Default::default()
     };
     let url = format!("{}/jobs/search", base_url);
@@ -390,18 +389,12 @@ fn apply_jsonld_to_job(job: &mut Job, html_text: &str) {
     let Some(posting) = find_job_posting(html_text) else {
         return;
     };
-    let description_empty = job
-        .description
-        .as_deref()
-        .map(|value| value.is_empty())
-        .unwrap_or(true);
-    if description_empty {
-        if let Some(desc_html) = posting.get("description").and_then(Value::as_str) {
-            if !desc_html.trim().is_empty() {
-                let text = truncate_chars(&strip_html(desc_html), 25_000);
-                if !text.is_empty() {
-                    job.description = Some(text);
-                }
+    if let Some(desc_html) = posting.get("description").and_then(Value::as_str) {
+        if !desc_html.trim().is_empty() {
+            let text = truncate_chars(&strip_html(desc_html), 25_000);
+            let current_len = job.description.as_deref().map(str::len).unwrap_or(0);
+            if !text.is_empty() && text.len() > current_len {
+                job.description = Some(text);
             }
         }
     }
@@ -499,6 +492,7 @@ impl Collector for IcimsCollector {
         let base_url = resolve_base_url(&slug);
         let mut seen: HashSet<String> = HashSet::new();
         let mut all_jobs: Vec<Job> = Vec::new();
+        let mut reached_guard = true;
         for page_num in 0..MAX_PAGES {
             let html_text = fetch_page(ctx, &base_url, page_num).await?;
             let page_jobs = parse_page(&html_text, &base_url);
@@ -510,6 +504,7 @@ impl Collector for IcimsCollector {
                 })
                 .collect();
             if new_jobs.is_empty() {
+                reached_guard = false;
                 break;
             }
             for job in &new_jobs {
@@ -519,7 +514,16 @@ impl Collector for IcimsCollector {
             }
             all_jobs.extend(new_jobs);
         }
-        if ctx.include_descriptions && !all_jobs.is_empty() {
+        if reached_guard {
+            return Err(AppError::collector(format!(
+                "iCIMS ({}) still returned new jobs after {} pages",
+                base_url, MAX_PAGES
+            )));
+        }
+        if all_jobs.is_empty() {
+            return Ok(all_jobs);
+        }
+        if ctx.include_descriptions {
             enrich_details(ctx, &mut all_jobs).await;
         }
         Ok(all_jobs)

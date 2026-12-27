@@ -333,7 +333,7 @@ fn parse_hit(hit: &Value) -> Vec<Job> {
         .unwrap_or_default();
     let path = first_truthy_string(
         &item,
-        &["urlNextStep", "url_next_step", "job_path", "jobUrl"],
+        &["job_path", "jobUrl", "urlNextStep", "url_next_step"],
     )
     .unwrap_or_default();
     let url = if !path.is_empty() && !path.starts_with("http") {
@@ -478,7 +478,10 @@ impl Collector for AmazonCollector {
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
         let facets_payload = post_facets(ctx).await?;
-        let total = int_value(facets_payload.get("found"), 0);
+        let found = int_value(facets_payload.get("found"), 0);
+        let categories = extract_facet_values(facets_payload.get("facets"), "businessCategory");
+        let category_total: i64 = categories.iter().map(|(_, count)| *count).sum();
+        let total = found.max(category_total);
         if total == 0 {
             return Ok(Vec::new());
         }
@@ -494,7 +497,6 @@ impl Collector for AmazonCollector {
             return Ok(all_jobs);
         }
 
-        let categories = extract_facet_values(facets_payload.get("facets"), "businessCategory");
         if categories.is_empty() {
             let offsets: Vec<i64> = (0..PAGINATION_CAP).step_by(PAGE_SIZE).collect();
             let pages = fetch_pages(ctx, &[], &offsets).await?;

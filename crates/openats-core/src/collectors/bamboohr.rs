@@ -207,7 +207,8 @@ fn apply_opening_to_job(job: &mut Job, opening: &Map<String, Value>) {
         if let Some(Value::String(country)) = location.get("addressCountry") {
             let trimmed = country.trim();
             if !trimmed.is_empty() {
-                job.country_iso = Some(trimmed.to_uppercase());
+                job.country_iso = crate::countries::infer_country_iso(Some(trimmed))
+                    .or_else(|| (trimmed.len() == 2).then(|| trimmed.to_uppercase()));
             }
         }
     }
@@ -218,7 +219,7 @@ fn apply_opening_to_job(job: &mut Job, opening: &Map<String, Value>) {
             let trimmed = rendered.trim();
             let contains_remote =
                 matches!(loc_type, Value::String(s) if s.to_lowercase().contains("remote"));
-            if matches!(trimmed, "1" | "2" | "true") || contains_remote {
+            if matches!(trimmed, "1" | "true") || contains_remote {
                 job.is_remote = Some(true);
             } else if trimmed == "0" {
                 job.is_remote = Some(false);
@@ -305,6 +306,86 @@ fn parse_widget(html: &str, slug: &str) -> Vec<Job> {
     jobs
 }
 
+fn parse_widget_json(payload: &Value, slug: &str) -> Result<Vec<Job>> {
+    let object = payload.as_object().ok_or_else(|| {
+        AppError::collector(format!(
+            "BambooHR widget for {slug} returned JSON that is not an object"
+        ))
+    })?;
+    if object.get("success") == Some(&Value::Bool(false)) {
+        return Err(AppError::collector(format!(
+            "BambooHR widget for {slug} reported failure (success=false)"
+        )));
+    }
+    let departments = object
+        .get("departments")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            AppError::collector(format!(
+                "BambooHR widget for {slug} returned JSON without a departments list"
+            ))
+        })?;
+    let mut jobs = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut positions_seen = 0usize;
+    for department in departments {
+        let Some(department) = department.as_object() else {
+            continue;
+        };
+        let dept_name = department
+            .get("label")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let Some(positions) = department.get("positions").and_then(Value::as_array) else {
+            continue;
+        };
+        for position in positions {
+            positions_seen += 1;
+            let Some(position) = position.as_object() else {
+                continue;
+            };
+            let Some(raw_id) = position.get("id") else {
+                continue;
+            };
+            if raw_id.is_null() {
+                continue;
+            }
+            let ats_id = py_string(raw_id).trim().to_string();
+            let Some(name) = position.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let title = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            if ats_id.is_empty() || title.is_empty() || !seen.insert(ats_id.clone()) {
+                continue;
+            }
+            let url = match position.get("url").and_then(Value::as_str) {
+                Some(value) if value.starts_with("http://") || value.starts_with("https://") => {
+                    value.to_string()
+                }
+                _ => format!("https://{slug}.bamboohr.com/careers/{ats_id}"),
+            };
+            let location = position
+                .get("location")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string);
+            let mut job = Job::new(url, title, slug, AtsType::Bamboohr, Some(ats_id));
+            job.location = location;
+            job.department = dept_name.clone();
+            jobs.push(job);
+        }
+    }
+    if positions_seen > 0 && jobs.is_empty() {
+        return Err(AppError::collector(format!(
+            "BambooHR widget for {slug} contains jobs but none matched the parser"
+        )));
+    }
+    Ok(jobs)
+}
+
 async fn enrich_one(client: &HttpClient, slug: &str, job: &mut Job) {
     let Some(ats_id) = job.ats_id.clone() else {
         return;
@@ -384,7 +465,6 @@ impl Collector for BambooHrCollector {
                     headers: header_map(&[("User-Agent", "Mozilla/5.0")]),
                     max_retries: MAX_RETRIES,
                     retry_base_delay: RETRY_BASE_DELAY,
-                    retryable_statuses: vec![429],
                     allow_not_found: true,
                     ..Default::default()
                 },
@@ -408,8 +488,23 @@ impl Collector for BambooHrCollector {
                 "BambooHR ({slug}) returned {status}"
             )));
         }
-        let html = response.text().await?;
-        let mut jobs = parse_widget(&html, slug);
+        let body = response.text().await?;
+        let mut jobs = if body.trim_start().starts_with('{') {
+            let payload: Value = serde_json::from_str(&body).map_err(|error| {
+                AppError::collector(format!(
+                    "BambooHR widget for {slug} returned malformed JSON: {error}"
+                ))
+            })?;
+            parse_widget_json(&payload, slug)?
+        } else {
+            let jobs = parse_widget(&body, slug);
+            if jobs.is_empty() && body.to_ascii_lowercase().contains("bhrpositionid_") {
+                return Err(AppError::collector(format!(
+                    "BambooHR widget for {slug} contains jobs but none matched the parser"
+                )));
+            }
+            jobs
+        };
         if ctx.include_descriptions && !jobs.is_empty() {
             enrich_all(&ctx.client, slug, &mut jobs).await;
         }

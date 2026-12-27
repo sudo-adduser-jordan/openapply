@@ -42,10 +42,8 @@ impl Collector for LeverCollector {
     }
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
-        let url = format!(
-            "https://api.lever.co/v0/postings/{}?mode=json",
-            ctx.company.slug
-        );
+        let (tenant, api_host) = lever_target(ctx);
+        let url = format!("https://{api_host}/v0/postings/{tenant}?mode=json");
         let payload: Value = ctx.client.get_json(&url).await?;
         let mut jobs = Vec::new();
         if let Some(items) = payload.as_array() {
@@ -57,6 +55,38 @@ impl Collector for LeverCollector {
         }
         Ok(jobs)
     }
+}
+
+fn lever_target(ctx: &CollectorContext) -> (String, String) {
+    let raw = ctx.company.slug.trim();
+    if raw.contains("://") {
+        if let Ok(parsed) = url::Url::parse(raw) {
+            let host = parsed.host_str().unwrap_or("jobs.lever.co").to_lowercase();
+            let api_host = if host == "jobs.eu.lever.co" {
+                "api.eu.lever.co"
+            } else {
+                "api.lever.co"
+            };
+            let tenant = parsed
+                .path()
+                .trim_matches('/')
+                .split('/')
+                .next()
+                .unwrap_or("")
+                .to_string();
+            return (tenant, api_host.to_string());
+        }
+    }
+    let api_host = ctx
+        .company
+        .url
+        .as_deref()
+        .and_then(|value| url::Url::parse(value.trim()).ok())
+        .and_then(|url| url.host_str().map(str::to_lowercase))
+        .filter(|host| host == "jobs.eu.lever.co")
+        .map(|_| "api.eu.lever.co")
+        .unwrap_or("api.lever.co");
+    (raw.to_string(), api_host.to_string())
 }
 
 fn is_truthy(value: &Value) -> bool {
@@ -228,9 +258,36 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
         .get("id")
         .and_then(|value| value_to_string(Some(value)))
         .unwrap_or_default();
-    let location = categories
-        .and_then(|value| value.get("location"))
-        .and_then(|value| value_to_string(Some(value)));
+    let location = {
+        let mut labels: Vec<String> = Vec::new();
+        if let Some(primary) = categories
+            .and_then(|value| value.get("location"))
+            .and_then(|value| value_to_string(Some(value)))
+        {
+            labels.push(primary);
+        }
+        if let Some(all) = categories
+            .and_then(|value| value.get("allLocations"))
+            .and_then(Value::as_array)
+        {
+            for item in all {
+                if let Some(label) = value_to_string(Some(item)) {
+                    if !labels.iter().any(|existing| existing == &label) {
+                        labels.push(label);
+                    }
+                }
+            }
+        }
+        if labels.is_empty() {
+            None
+        } else {
+            Some(labels.join("; "))
+        }
+    };
+    let country_iso = item
+        .get("country")
+        .and_then(Value::as_str)
+        .and_then(|country| crate::countries::infer_country_iso(Some(country)));
     let department = categories
         .and_then(|value| value.get("department"))
         .and_then(|value| value_to_string(Some(value)));
@@ -243,6 +300,7 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
         Some(ats_id),
     );
     job.location = location;
+    job.country_iso = country_iso;
     job.department = department;
     job.employment_type = employment_type;
     job.description = description;

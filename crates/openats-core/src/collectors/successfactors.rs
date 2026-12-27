@@ -6,6 +6,7 @@ use quick_xml::events::Event;
 use quick_xml::Reader;
 use regex::Regex;
 use reqwest::Method;
+use serde_json::{Map, Value};
 
 use crate::collectors::helpers::{parse_iso_datetime, strip_html, truncate_chars};
 use crate::collectors::{Collector, CollectorContext};
@@ -449,12 +450,26 @@ fn parse_item(
         .or_else(|| first_text(field(item, "g:employment_type")));
     let employment_type = job_type_text.and_then(|text| map_employment_type(&text));
 
+    let country_iso = location
+        .as_deref()
+        .and_then(|value| crate::countries::infer_country_iso(Some(value)));
     let _ = company_slug;
     let mut job = Job::new(link, title, company, AtsType::Successfactors, Some(ats_id));
     job.location = location;
+    job.country_iso = country_iso;
     job.description = description;
     job.department = department;
     job.employment_type = employment_type;
     job.posted_at = posted_at;
+    if let Some(expiration) = field(item, "g:expiration_date") {
+        if !expiration.trim().is_empty() {
+            let mut raw = Map::new();
+            raw.insert(
+                "expiration_date".to_string(),
+                Value::String(expiration.trim().to_string()),
+            );
+            job.raw = Some(Value::Object(raw));
+        }
+    }
     Some(job)
 }

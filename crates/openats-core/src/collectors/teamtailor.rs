@@ -49,19 +49,52 @@ impl Collector for TeamtailorCollector {
     }
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
-        let url = format!("https://{}.teamtailor.com/jobs.rss", ctx.company.slug);
-        let options = RequestOptions {
-            headers: header_map(&[
-                ("User-Agent", "Mozilla/5.0"),
-                ("Accept", "application/rss+xml, text/xml"),
-            ]),
-            max_retries: MAX_RETRIES,
-            retry_base_delay: RETRY_BASE_DELAY,
-            ..Default::default()
+        let raw = ctx.company.slug.trim();
+        let base = if raw.starts_with("http://") || raw.starts_with("https://") {
+            raw.trim_end_matches('/').to_string()
+        } else {
+            format!("https://{raw}.teamtailor.com")
         };
-        let response = ctx.client.request(Method::GET, &url, options).await?;
-        let xml = response.text().await?;
-        parse_rss(&xml, &ctx.company.slug)
+        let feed_url = format!("{base}/jobs.rss");
+        let mut all_jobs: Vec<Job> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for page in 0..100usize {
+            let options = RequestOptions {
+                headers: header_map(&[
+                    ("User-Agent", "Mozilla/5.0"),
+                    ("Accept", "application/rss+xml, text/xml"),
+                ]),
+                params: if page == 0 {
+                    Vec::new()
+                } else {
+                    vec![("offset".to_string(), (page * 100).to_string())]
+                },
+                max_retries: MAX_RETRIES,
+                retry_base_delay: RETRY_BASE_DELAY,
+                ..Default::default()
+            };
+            let response = ctx.client.request(Method::GET, &feed_url, options).await?;
+            let xml = response.text().await?;
+            let page_jobs = parse_rss(&xml, ctx.company.slug.as_str())?;
+            let item_count = page_jobs.len();
+            let mut added = 0usize;
+            for job in page_jobs {
+                if let Some(id) = job.ats_id.clone() {
+                    if seen.insert(id) {
+                        all_jobs.push(job);
+                        added += 1;
+                    }
+                }
+            }
+            if item_count < 100 || added == 0 {
+                return Ok(all_jobs);
+            }
+        }
+        Err(AppError::collector(format!(
+            "Teamtailor ({}) still returned full pages after {} postings; refusing partial list",
+            ctx.company.slug,
+            all_jobs.len()
+        )))
     }
 }
 
@@ -277,28 +310,34 @@ fn strip_description(raw: Option<&str>) -> Option<String> {
 }
 
 fn format_location(item: &RssItem) -> Option<String> {
-    let location = item.locations.first()?;
-    let mut parts = Vec::new();
-    if let Some(city) = &location.city {
-        let value = city.trim();
-        if !value.is_empty() {
-            parts.push(value.to_string());
+    let mut labels: Vec<String> = Vec::new();
+    for location in &item.locations {
+        let mut parts = Vec::new();
+        if let Some(city) = &location.city {
+            let value = city.trim();
+            if !value.is_empty() {
+                parts.push(value.to_string());
+            }
+        }
+        if let Some(country) = &location.country {
+            let value = country.trim();
+            if !value.is_empty() {
+                parts.push(value.to_string());
+            }
+        }
+        let label = if parts.is_empty() {
+            location.name.as_deref().unwrap_or("").trim().to_string()
+        } else {
+            parts.join(", ")
+        };
+        if !label.is_empty() && !labels.contains(&label) {
+            labels.push(label);
         }
     }
-    if let Some(country) = &location.country {
-        let value = country.trim();
-        if !value.is_empty() {
-            parts.push(value.to_string());
-        }
-    }
-    if !parts.is_empty() {
-        return Some(parts.join(", "));
-    }
-    let name = location.name.as_deref().unwrap_or("").trim();
-    if name.is_empty() {
+    if labels.is_empty() {
         None
     } else {
-        Some(name.to_string())
+        Some(labels.join("; "))
     }
 }
 

@@ -291,6 +291,7 @@ async fn fetch_page(client: &HttpClient, url: &str, page: usize) -> Result<Strin
                     ("User-Agent", "Mozilla/5.0"),
                     ("Accept-Language", "cs-CZ,cs;q=0.9,en;q=0.5"),
                     ("Accept", "text/html,application/xhtml+xml"),
+                    ("Cookie", "beta_bucket=6:B"),
                 ]),
                 params,
                 max_retries: MAX_RETRIES,

@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::future::join_all;
@@ -13,7 +14,7 @@ use crate::models::{AtsType, Job};
 
 const API_ROOT: &str = "https://www.wanted.co.kr";
 const JOBS_PATH: &str = "/api/v4/jobs";
-const DETAIL_PATH_TEMPLATE: &str = "/api/v4/jobs/{job_id}";
+const DETAIL_PATH_TEMPLATE: &str = "/api/chaos/jobs/v5/{job_id}/details";
 const PER_PAGE: i64 = 100;
 const MAX_CONCURRENCY: usize = 4;
 const MAX_RETRIES: u32 = 4;
@@ -73,6 +74,9 @@ impl Collector for WantedCollector {
                     }
                 }
                 index = end;
+                if index < jobs.len() {
+                    tokio::time::sleep(Duration::from_millis(1250)).await;
+                }
             }
         }
 
@@ -147,10 +151,19 @@ async fn fetch_job_description(client: &HttpClient, job: &Job) -> Option<String>
     let url = format!("{API_ROOT}{path}");
     let payload = request_json(client, &url).await.ok()?;
     let detail = payload
-        .get("job")
+        .get("data")
+        .and_then(Value::as_object)
+        .and_then(|data| data.get("job"))
         .and_then(Value::as_object)
         .and_then(|job| job.get("detail"))
-        .and_then(Value::as_object);
+        .and_then(Value::as_object)
+        .or_else(|| {
+            payload
+                .get("job")
+                .and_then(Value::as_object)
+                .and_then(|job| job.get("detail"))
+                .and_then(Value::as_object)
+        });
     let description = compose_description(detail)?;
     if description.is_empty() {
         None
@@ -162,7 +175,10 @@ async fn fetch_job_description(client: &HttpClient, job: &Job) -> Option<String>
 async fn request_json(client: &HttpClient, url: &str) -> Result<Value> {
     let options = RequestOptions {
         headers: header_map(&[
-            ("User-Agent", "Mozilla/5.0"),
+            (
+                "User-Agent",
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+            ),
             ("Accept", "application/json"),
         ]),
         max_retries: MAX_RETRIES,
@@ -302,7 +318,7 @@ fn compose_description(detail: Option<&Map<String, Value>>) -> Option<String> {
         "requirements",
         "preferred_points",
         "benefits",
-        "hire_round",
+        "hire_rounds",
     ] {
         if let Some(Value::String(value)) = detail.get(key) {
             let trimmed = value.trim();

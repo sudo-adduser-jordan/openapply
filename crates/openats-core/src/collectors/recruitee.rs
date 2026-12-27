@@ -56,7 +56,7 @@ impl Collector for RecruiteeCollector {
                 ("User-Agent", "Mozilla/5.0"),
                 ("Accept", "application/json"),
             ]),
-            max_retries: 1,
+            max_retries: 3,
             ..Default::default()
         };
         let response = ctx.client.request(Method::GET, &url, options).await?;

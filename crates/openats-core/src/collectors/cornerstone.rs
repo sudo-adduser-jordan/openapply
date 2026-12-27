@@ -378,7 +378,7 @@ fn parse_requisition(item: &Map<String, Value>, config: &CornerstoneConfig) -> O
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "Untitled".to_string());
     let url = format!(
-        "{}/ux/ats/careersite/{}/job/{}?c={}",
+        "{}/ux/ats/careersite/{}/home/requisition/{}?c={}",
         config.career_origin, config.site_id, ats_id, config.slug
     );
 

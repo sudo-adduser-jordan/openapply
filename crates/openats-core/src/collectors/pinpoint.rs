@@ -145,6 +145,40 @@ fn to_float(value: Option<&Value>) -> Option<f64> {
     }
 }
 
+fn assemble_description(item: &Map<String, Value>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(intro) = item.get("description").and_then(Value::as_str) {
+        if !intro.trim().is_empty() {
+            parts.push(intro.to_string());
+        }
+    }
+    for (body_key, header_key) in [
+        ("key_responsibilities", "key_responsibilities_header"),
+        (
+            "skills_knowledge_expertise",
+            "skills_knowledge_expertise_header",
+        ),
+        ("benefits", "benefits_header"),
+    ] {
+        let Some(body) = item.get(body_key).and_then(Value::as_str) else {
+            continue;
+        };
+        if body.trim().is_empty() {
+            continue;
+        }
+        if let Some(header) = item
+            .get(header_key)
+            .and_then(Value::as_str)
+            .filter(|header| !header.trim().is_empty())
+        {
+            parts.push(format!("<h3>{}</h3>\n{}", header.trim(), body.trim()));
+        } else {
+            parts.push(body.trim().to_string());
+        }
+    }
+    parts.join("\n\n")
+}
+
 fn html_unescape_for_desc(value: Option<&Value>, cap: usize) -> Option<String> {
     let raw = match value {
         Some(Value::String(s)) => s,
@@ -248,6 +282,7 @@ fn parse_posting(item: &Map<String, Value>, slug: &str) -> Option<Job> {
 
     let mut raw = Map::new();
     for key in [
+        "employment_type",
         "workplace_type",
         "experience_level",
         "office",
@@ -271,7 +306,8 @@ fn parse_posting(item: &Map<String, Value>, slug: &str) -> Option<Job> {
         Some(Value::String(reference)) => Some(reference.clone()),
         _ => None,
     };
-    job.description = html_unescape_for_desc(item.get("description"), 25_000);
+    let assembled = assemble_description(item);
+    job.description = html_unescape_for_desc(Some(&Value::String(assembled)), 25_000);
     job.salary_currency = comp_currency;
     job.salary_min = comp_min;
     job.salary_max = comp_max;
@@ -309,7 +345,6 @@ impl Collector for PinpointCollector {
                     ]),
                     max_retries: MAX_RETRIES,
                     retry_base_delay: RETRY_BASE_DELAY,
-                    retryable_statuses: vec![429],
                     allow_not_found: true,
                     ..Default::default()
                 },

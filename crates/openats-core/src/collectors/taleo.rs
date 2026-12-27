@@ -283,6 +283,28 @@ fn validate_url(slug: &str) -> Result<String> {
     Ok(slug.trim_end_matches('/').to_string())
 }
 
+fn taleo_page_url(base_url: &str, row_from: usize) -> String {
+    let Ok(mut parsed) = url::Url::parse(base_url) else {
+        return base_url.to_string();
+    };
+    {
+        let mut pairs: Vec<(String, String)> = parsed
+            .query_pairs()
+            .filter(|(key, _)| key != "rowFrom" && key != "next")
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect();
+        if row_from > 0 {
+            pairs.push(("rowFrom".to_string(), row_from.to_string()));
+        }
+        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+        for (key, value) in pairs {
+            serializer.append_pair(&key, &value);
+        }
+        parsed.set_query(Some(&serializer.finish()));
+    }
+    parsed.to_string()
+}
+
 fn parse_listing(html_text: &str, base_url: &str) -> Vec<Job> {
     let company = company_from_url(base_url);
     let mut seen: HashSet<String> = HashSet::new();
@@ -357,34 +379,66 @@ impl Collector for TaleoCollector {
     }
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
-        let url = validate_url(&ctx.company.slug)?;
+        let base_url = validate_url(&ctx.company.slug)?;
         let headers = header_map(&[
             ("User-Agent", "Mozilla/5.0"),
             ("Accept", "text/html,application/xhtml+xml"),
         ]);
-        let response = ctx
-            .client
-            .request(
-                Method::GET,
-                &url,
-                RequestOptions {
-                    headers,
-                    ..Default::default()
-                },
-            )
-            .await
-            .map_err(|err| match err {
-                AppError::Status(code) => {
-                    AppError::collector(format!("{} returned {code}", ctx.company.slug))
+        let mut all_jobs: Vec<Job> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let max_pages = 2_000usize;
+        let mut completed = false;
+        for page in 0..max_pages {
+            let url = taleo_page_url(&base_url, page * 10);
+            let response = ctx
+                .client
+                .request(
+                    Method::GET,
+                    &url,
+                    RequestOptions {
+                        headers: headers.clone(),
+                        max_retries: 3,
+                        retry_base_delay: 1.5,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .map_err(|err| match err {
+                    AppError::Status(code) => {
+                        AppError::collector(format!("{} returned {code}", ctx.company.slug))
+                    }
+                    other => other,
+                })?;
+            let html_text = response.text().await?;
+            let page_jobs = parse_listing(&html_text, &url);
+            if page_jobs.is_empty() {
+                completed = true;
+                break;
+            }
+            let mut added = 0usize;
+            for job in page_jobs {
+                if let Some(id) = job.ats_id.clone() {
+                    if seen.insert(id) {
+                        all_jobs.push(job);
+                        added += 1;
+                    }
                 }
-                other => other,
-            })?;
-        let html_text = response.text().await?;
-        let mut jobs = parse_listing(&html_text, &url);
-        if ctx.include_descriptions && !jobs.is_empty() {
-            enrich_all(&ctx.client, &mut jobs).await;
+            }
+            if added == 0 {
+                completed = true;
+                break;
+            }
         }
-        Ok(jobs)
+        if !completed && !all_jobs.is_empty() {
+            return Err(AppError::collector(format!(
+                "Taleo ({}) still returned new jobs after {} pages",
+                ctx.company.slug, max_pages
+            )));
+        }
+        if ctx.include_descriptions && !all_jobs.is_empty() {
+            enrich_all(&ctx.client, &mut all_jobs).await;
+        }
+        Ok(all_jobs)
     }
 
     async fn get_description(&self, ctx: &CollectorContext, job: &Job) -> Result<Option<String>> {

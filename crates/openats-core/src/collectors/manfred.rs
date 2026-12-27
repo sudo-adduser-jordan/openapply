@@ -119,50 +119,80 @@ fn markdown_to_text(value: &str) -> String {
 
 fn compose_description(item: &Map<String, Value>) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
-    for key in [
-        "introduction",
-        "whatWillYouDo",
-        "responsibilities",
-        "howWillYouDoIt",
-        "whatOffering",
-        "whereWillDoIt",
-        "whenWillDoIt",
-        "whoWillDoItWith",
+    let add = |parts: &mut Vec<String>, value: Option<&Value>, label: &str| {
+        let text = match value {
+            Some(Value::String(raw)) => markdown_to_text(raw),
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|raw| !raw.trim().is_empty())
+                .map(|raw| format!("- {}", markdown_to_text(raw)))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            _ => String::new(),
+        };
+        if !text.trim().is_empty() {
+            parts.push(if label.is_empty() {
+                text
+            } else {
+                format!("{label}\n{text}")
+            });
+        }
+    };
+    add(&mut parts, item.get("introduction"), "");
+    add(&mut parts, item.get("whatWillYouDo"), "");
+    for (key, label) in [
+        ("inOneMonth", "In 1 month"),
+        ("inThreeMonths", "In 3 months"),
+        ("inSixMonths", "In 6 months"),
     ] {
-        match item.get(key) {
-            Some(Value::String(s)) if !s.trim().is_empty() => {
-                parts.push(markdown_to_text(s));
-            }
-            Some(Value::Array(items)) => {
-                let cleaned: Vec<String> = items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .map(markdown_to_text)
-                    .collect();
-                if !cleaned.is_empty() {
-                    let joined = cleaned
-                        .iter()
-                        .map(|v| format!("- {v}"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    parts.push(joined);
+        add(&mut parts, item.get(key), label);
+    }
+    add(&mut parts, item.get("responsibilities"), "");
+    add(&mut parts, item.get("howWillYouDoIt"), "");
+    add(&mut parts, item.get("whenWillDoIt"), "");
+    if let Some(watches) = item.get("watches").and_then(Value::as_object) {
+        add(&mut parts, watches.get("description"), "");
+        if let Some(faq) = watches.get("faq").and_then(Value::as_array) {
+            for entry in faq {
+                if let Some(entry) = entry.as_object() {
+                    add(&mut parts, entry.get("question"), "");
+                    add(&mut parts, entry.get("answer"), "");
                 }
             }
-            _ => {}
+        }
+    }
+    add(&mut parts, item.get("whereWillDoIt"), "");
+    add(&mut parts, item.get("whoWillDoItWith"), "");
+    add(&mut parts, item.get("whatTheyAskFor"), "");
+    add(&mut parts, item.get("whatOffering"), "");
+    if let Some(perks) = item.get("perks").and_then(Value::as_array) {
+        for perk in perks {
+            if let Some(perk) = perk.as_object() {
+                add(&mut parts, perk.get("name"), "");
+                add(&mut parts, perk.get("description"), "");
+            }
+        }
+    }
+    if let Some(faq) = item.get("faq").and_then(Value::as_array) {
+        for entry in faq {
+            if let Some(entry) = entry.as_object() {
+                add(&mut parts, entry.get("question"), "");
+                add(&mut parts, entry.get("answer"), "");
+            }
         }
     }
     let text = parts
         .iter()
-        .filter(|p| !p.is_empty())
-        .map(String::as_str)
+        .filter(|part| !part.trim().is_empty())
+        .cloned()
         .collect::<Vec<_>>()
         .join("\n\n");
-    let text = text.trim().to_string();
-    if text.is_empty() {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
         None
     } else {
-        Some(text)
+        Some(trimmed.to_string())
     }
 }
 

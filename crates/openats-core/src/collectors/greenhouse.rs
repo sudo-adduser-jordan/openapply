@@ -27,15 +27,51 @@ impl Collector for GreenhouseCollector {
             ctx.company.slug
         );
         let payload: Value = ctx.client.get_json(&url).await?;
+        let mut company = ctx.company.name.trim().to_string();
+        if company.is_empty() {
+            let board_url = format!(
+                "https://boards-api.greenhouse.io/v1/boards/{}",
+                ctx.company.slug
+            );
+            if let Ok(board) = ctx.client.get_json::<Value>(&board_url).await {
+                if let Some(name) = board.get("name").and_then(Value::as_str) {
+                    if !name.trim().is_empty() {
+                        company = name.trim().to_string();
+                    }
+                }
+            }
+        }
         let mut jobs = Vec::new();
         if let Some(items) = payload.get("jobs").and_then(Value::as_array) {
             for item in items {
-                if let Some(job) = parse_job(ctx, item) {
+                if let Some(job) = parse_job(ctx, item, &company) {
                     jobs.push(job);
                 }
             }
         }
         Ok(jobs)
+    }
+
+    async fn get_description(&self, ctx: &CollectorContext, job: &Job) -> Result<Option<String>> {
+        if job
+            .description
+            .as_deref()
+            .is_some_and(|text| !text.is_empty())
+        {
+            return Ok(job.description.clone());
+        }
+        let Some(job_id) = job.ats_id.as_deref().filter(|id| !id.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let url = format!(
+            "https://boards-api.greenhouse.io/v1/boards/{}/jobs/{}",
+            ctx.company.slug, job_id
+        );
+        let payload: Value = match ctx.client.get_json(&url).await {
+            Ok(payload) => payload,
+            Err(_) => return Ok(None),
+        };
+        Ok(clean_description(payload.get("content")))
     }
 }
 
@@ -86,7 +122,7 @@ fn parse_requisition_id(value: Option<&Value>) -> Option<String> {
     }
 }
 
-fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
+fn parse_job(ctx: &CollectorContext, item: &Value, board_company: &str) -> Option<Job> {
     if !item.is_object() {
         return None;
     }
@@ -174,13 +210,19 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
         Some(Value::Object(raw))
     };
 
-    let mut job = Job::new(
-        url,
-        title,
-        ctx.company.slug.clone(),
-        AtsType::Greenhouse,
-        Some(ats_id),
-    );
+    let company = if !board_company.trim().is_empty() {
+        board_company.trim().to_string()
+    } else if let Some(name) = item.get("company_name").and_then(Value::as_str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            ctx.company.slug.clone()
+        } else {
+            trimmed.to_string()
+        }
+    } else {
+        ctx.company.slug.clone()
+    };
+    let mut job = Job::new(url, title, company, AtsType::Greenhouse, Some(ats_id));
     job.location = location;
     job.department = first_dept;
     job.description = description;

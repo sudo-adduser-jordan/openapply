@@ -9,7 +9,17 @@ use crate::error::{AppError, Result};
 use crate::http::{header_map, HttpClient, RequestOptions};
 use crate::models::{AtsType, Job};
 
-const API_URL: &str = "https://thehub.io/api/jobs";
+const API_URL: &str = "https://thehub.io/api/v2/jobs";
+const DETAIL_API_URL_TEMPLATE: &str = "https://thehub.io/api/jobs/{job_id}";
+const MARKETS: &[Option<&str>] = &[
+    None,
+    Some("DK"),
+    Some("SE"),
+    Some("NO"),
+    Some("FI"),
+    Some("IS"),
+    Some("EU"),
+];
 const JOB_URL_TEMPLATE: &str = "https://thehub.io/jobs/{job_id}";
 const MAX_CONCURRENCY: usize = 4;
 const MAX_RETRIES: u32 = 3;
@@ -262,7 +272,15 @@ fn absorb_documents(docs: Option<&Value>, seen: &mut HashSet<String>, jobs: &mut
     }
 }
 
-async fn fetch_page(client: &HttpClient, page: usize) -> Result<Map<String, Value>> {
+async fn fetch_page(
+    client: &HttpClient,
+    page: usize,
+    market: Option<&str>,
+) -> Result<Map<String, Value>> {
+    let mut params = vec![("page".to_string(), page.to_string())];
+    if let Some(market) = market {
+        params.push(("countryCode".to_string(), market.to_string()));
+    }
     let response = client
         .request(
             reqwest::Method::GET,
@@ -272,7 +290,7 @@ async fn fetch_page(client: &HttpClient, page: usize) -> Result<Map<String, Valu
                     ("User-Agent", "Mozilla/5.0"),
                     ("Accept", "application/json"),
                 ]),
-                params: vec![("page".to_string(), page.to_string())],
+                params,
                 max_retries: MAX_RETRIES,
                 retry_base_delay: RETRY_BASE_DELAY,
                 retryable_statuses: vec![429],
@@ -291,6 +309,30 @@ async fn fetch_page(client: &HttpClient, page: usize) -> Result<Map<String, Valu
     }
 }
 
+async fn fetch_detail(client: &HttpClient, job_id: &str) -> Option<Map<String, Value>> {
+    let url = DETAIL_API_URL_TEMPLATE.replace("{job_id}", job_id);
+    let response = client
+        .request(
+            reqwest::Method::GET,
+            &url,
+            RequestOptions {
+                headers: header_map(&[
+                    ("User-Agent", "Mozilla/5.0"),
+                    ("Accept", "application/json"),
+                ]),
+                max_retries: MAX_RETRIES,
+                retry_base_delay: RETRY_BASE_DELAY,
+                retryable_statuses: vec![429],
+                allow_not_found: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .ok()?;
+    let payload: Value = response.json().await.ok()?;
+    payload.get("doc").and_then(Value::as_object).cloned()
+}
+
 #[async_trait]
 impl Collector for TheHubCollector {
     fn ats(&self) -> AtsType {
@@ -298,30 +340,57 @@ impl Collector for TheHubCollector {
     }
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
+        let mut market_jobs: Vec<Job> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
-        let mut jobs: Vec<Job> = Vec::new();
-
-        let first = fetch_page(&ctx.client, 1).await?;
-        let pages_total = match first.get("pages").filter(|v| truthy(v)) {
-            Some(v) => py_int(Some(v)).max(0) as usize,
-            None => 1,
-        };
-        absorb_documents(first.get("docs"), &mut seen, &mut jobs);
-
-        let page_count = pages_total.min(MAX_PAGES);
-        if page_count <= 1 {
-            return Ok(jobs);
-        }
-
-        let pages: Vec<usize> = (2..=page_count).collect();
-        for chunk in pages.chunks(MAX_CONCURRENCY) {
-            let futures = chunk.iter().map(|page| fetch_page(&ctx.client, *page));
-            let results = join_all(futures).await;
-            for result in results {
-                let payload = result?;
-                absorb_documents(payload.get("docs"), &mut seen, &mut jobs);
+        for market in MARKETS {
+            let first = fetch_page(&ctx.client, 1, *market).await?;
+            let pages_total = match first.get("pages").filter(|v| truthy(v)) {
+                Some(v) => py_int(Some(v)).max(0) as usize,
+                None => 1,
+            };
+            absorb_documents(first.get("docs"), &mut seen, &mut market_jobs);
+            let page_count = pages_total.min(MAX_PAGES);
+            if page_count > 1 {
+                let pages: Vec<usize> = (2..=page_count).collect();
+                for chunk in pages.chunks(MAX_CONCURRENCY) {
+                    let futures = chunk
+                        .iter()
+                        .map(|page| fetch_page(&ctx.client, *page, *market));
+                    let results = join_all(futures).await;
+                    for result in results {
+                        let payload = result?;
+                        absorb_documents(payload.get("docs"), &mut seen, &mut market_jobs);
+                    }
+                }
             }
         }
-        Ok(jobs)
+        if !ctx.include_descriptions || market_jobs.is_empty() {
+            return Ok(market_jobs);
+        }
+        let mut detailed: Vec<Job> = Vec::new();
+        for chunk in market_jobs.chunks(MAX_CONCURRENCY) {
+            let futures = chunk.iter().map(|job| {
+                let client = ctx.client.clone();
+                let job = job.clone();
+                async move {
+                    let id = job.ats_id.clone().unwrap_or_default();
+                    match fetch_detail(&client, &id).await {
+                        Some(doc) => parse_item(&doc).unwrap_or(job),
+                        None => job,
+                    }
+                }
+            });
+            detailed.extend(join_all(futures).await);
+        }
+        let mut deduped = Vec::new();
+        let mut final_seen = HashSet::new();
+        for job in detailed {
+            if let Some(id) = job.ats_id.clone() {
+                if final_seen.insert(id) {
+                    deduped.push(job);
+                }
+            }
+        }
+        Ok(deduped)
     }
 }

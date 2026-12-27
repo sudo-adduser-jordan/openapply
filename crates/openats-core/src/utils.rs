@@ -96,5 +96,13 @@ pub fn normalize_job(job: &mut Job) {
     if job.language.is_none() {
         job.language = infer_language(job.country_iso.as_deref());
     }
+    if job.is_remote.is_none() {
+        job.is_remote = infer_is_remote(Some(&job.title));
+    }
+    if job.salary_min.is_none() && job.salary_max.is_none() {
+        let (min, max) = parse_salary_range(job.salary_summary.as_deref());
+        job.salary_min = min;
+        job.salary_max = max;
+    }
     job.truncate_description();
 }

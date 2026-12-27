@@ -9,20 +9,36 @@ pub fn parse_iso_datetime(value: Option<&str>) -> Option<String> {
         return None;
     }
     let normalized = raw.replace('Z', "+00:00");
-    DateTime::parse_from_rfc3339(&normalized)
-        .ok()
-        .map(|dt| {
+    if let Ok(dt) = DateTime::parse_from_rfc3339(&normalized) {
+        return Some(
             dt.with_timezone(&Utc)
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
-        })
-        .or_else(|| {
-            DateTime::parse_from_str(&normalized, "%Y-%m-%d %H:%M:%S%z")
-                .ok()
-                .map(|dt| {
-                    dt.with_timezone(&Utc)
-                        .to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
-                })
-        })
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+        );
+    }
+    if let Ok(dt) = DateTime::parse_from_str(&normalized, "%Y-%m-%d %H:%M:%S%z") {
+        return Some(
+            dt.with_timezone(&Utc)
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+        );
+    }
+    use chrono::{NaiveDate, NaiveDateTime};
+    for format in [
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M:%S%.f",
+    ] {
+        if let Ok(dt) = NaiveDateTime::parse_from_str(raw, format) {
+            return Some(
+                dt.and_utc()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+            );
+        }
+    }
+    if let Ok(date) = NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return Some(format!("{}T00:00:00Z", date.format("%Y-%m-%d")));
+    }
+    None
 }
 
 pub fn parse_iso_datetime_value(value: Option<&Value>) -> Option<String> {

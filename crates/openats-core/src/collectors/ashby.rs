@@ -3,7 +3,7 @@ use serde_json::{Map, Value};
 
 use crate::collectors::helpers::{as_f64, parse_iso_datetime, value_to_string};
 use crate::collectors::{Collector, CollectorContext};
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::models::{AtsType, EmploymentType, Job, SalaryPeriod};
 
 #[derive(Debug, Clone, Copy)]
@@ -49,7 +49,11 @@ impl Collector for AshbyCollector {
             "https://api.ashbyhq.com/posting-api/job-board/{}?includeCompensation=true",
             ctx.company.slug
         );
-        let payload: Value = ctx.client.get_json(&url).await?;
+        let payload: Value = match ctx.client.get_json(&url).await {
+            Ok(payload) => payload,
+            Err(AppError::CompanyNotFound(_)) => return fetch_embed(ctx).await,
+            Err(error) => return Err(error),
+        };
         let mut jobs = Vec::new();
         if let Some(items) = payload.get("jobs").and_then(Value::as_array) {
             for item in items {
@@ -60,6 +64,93 @@ impl Collector for AshbyCollector {
         }
         Ok(jobs)
     }
+}
+
+fn parse_app_data(html: &str) -> Option<Value> {
+    let marker = html.find("window.__appData")?;
+    let rest = &html[marker..];
+    let start = rest.find('{')?;
+    let mut stream = serde_json::Deserializer::from_str(&rest[start..]).into_iter::<Value>();
+    stream.next()?.ok()
+}
+
+async fn fetch_embed(ctx: &CollectorContext) -> Result<Vec<Job>> {
+    let board_url = format!("https://jobs.ashbyhq.com/{}", ctx.company.slug);
+    let embed_url = format!("{board_url}?embed=js");
+    let html = ctx.client.get_text(&embed_url).await?;
+    let data = parse_app_data(&html).ok_or_else(|| {
+        AppError::collector(format!(
+            "Ashby ({}) embed page has no readable app data",
+            ctx.company.slug
+        ))
+    })?;
+    let board = data
+        .get("jobBoard")
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            AppError::not_found(format!(
+                "Ashby ({}) has no public job board",
+                ctx.company.slug
+            ))
+        })?;
+    let postings = board
+        .get("jobPostings")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            AppError::collector(format!(
+                "Ashby ({}) hosted board has an unreadable listing",
+                ctx.company.slug
+            ))
+        })?;
+    let mut jobs = Vec::new();
+    for posting in postings {
+        let Some(object) = posting.as_object() else {
+            continue;
+        };
+        let Some(id) = object.get("id").and_then(|v| value_to_string(Some(v))) else {
+            continue;
+        };
+        let Some(title) = object.get("title").and_then(|v| value_to_string(Some(v))) else {
+            continue;
+        };
+        if id.trim().is_empty() || title.trim().is_empty() {
+            continue;
+        }
+        let mut synthetic = Map::new();
+        synthetic.insert("id".to_string(), Value::String(id.clone()));
+        synthetic.insert("title".to_string(), Value::String(title));
+        if let Some(location) = object.get("locationName").filter(|v| is_truthy(v)) {
+            synthetic.insert("location".to_string(), location.clone());
+        }
+        for key in ["employmentType", "workplaceType"] {
+            if let Some(value) = object.get(key).filter(|v| is_truthy(v)) {
+                synthetic.insert(key.to_string(), value.clone());
+            }
+        }
+        synthetic.insert(
+            "jobUrl".to_string(),
+            Value::String(format!("{board_url}/{id}?embed=js")),
+        );
+        let mut compensation = Map::new();
+        for key in [
+            "compensationTierSummary",
+            "scrapeableCompensationSalarySummary",
+        ] {
+            if let Some(value) = object.get(key).filter(|v| is_truthy(v)) {
+                compensation.insert(key.to_string(), value.clone());
+            }
+        }
+        if let Some(tiers) = object.get("compensationTiers").filter(|v| is_truthy(v)) {
+            compensation.insert("compensationTiers".to_string(), tiers.clone());
+        }
+        if !compensation.is_empty() {
+            synthetic.insert("compensation".to_string(), Value::Object(compensation));
+        }
+        if let Some(job) = parse_job(ctx, &Value::Object(synthetic)) {
+            jobs.push(job);
+        }
+    }
+    Ok(jobs)
 }
 
 fn is_truthy(value: &Value) -> bool {
@@ -147,7 +238,7 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
         let chosen = match first {
             Some(candidate) if is_truthy(candidate) => Some(candidate),
             _ => value
-                .get("collectableCompensationSalarySummary")
+                .get("scrapeableCompensationSalarySummary")
                 .filter(|candidate| is_truthy(candidate)),
         };
         chosen.and_then(|candidate| value_to_string(Some(candidate)))

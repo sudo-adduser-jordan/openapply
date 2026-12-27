@@ -17,7 +17,7 @@ const COMPANY_PAGE_TEMPLATE: &str = "https://www.ycombinator.com/companies/{slug
 const MAX_CONCURRENCY: usize = 4;
 const MAX_RETRIES: u32 = 3;
 const RETRY_BASE_DELAY: f64 = 1.5;
-const DEFAULT_MAX_COMPANY_PAGES: usize = 50;
+const DEFAULT_MAX_COMPANY_PAGES: usize = 1_000;
 
 struct Patterns {
     salary_range: Regex,
@@ -446,10 +446,7 @@ async fn list_hiring_company_slugs(client: &HttpClient) -> Result<Vec<String>> {
     let mut seen_slugs: HashSet<String> = HashSet::new();
     let mut page = 1usize;
     while page <= DEFAULT_MAX_COMPANY_PAGES {
-        let params = vec![
-            ("isHiring".to_string(), "true".to_string()),
-            ("page".to_string(), page.to_string()),
-        ];
+        let params = vec![("page".to_string(), page.to_string())];
         let payload = request_json(client, COMPANIES_API, params).await?;
         let companies = payload
             .get("companies")
@@ -461,18 +458,31 @@ async fn list_hiring_company_slugs(client: &HttpClient) -> Result<Vec<String>> {
         }
         let mut new_count = 0usize;
         for company in companies {
-            let Some(slug) = company
-                .as_object()
-                .and_then(|c| c.get("slug"))
+            let Some(object) = company.as_object() else {
+                continue;
+            };
+            let Some(slug) = object
+                .get("slug")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             else {
                 continue;
             };
+            let is_hiring = object
+                .get("badges")
+                .and_then(Value::as_array)
+                .map(|badges| {
+                    badges
+                        .iter()
+                        .any(|badge| badge.as_str() == Some("isHiring"))
+                })
+                .unwrap_or(false);
             if seen_slugs.insert(slug.to_string()) {
-                slugs.push(slug.to_string());
                 new_count += 1;
+                if is_hiring {
+                    slugs.push(slug.to_string());
+                }
             }
         }
         let total_pages = payload

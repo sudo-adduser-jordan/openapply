@@ -38,6 +38,52 @@ fn salary_and_remote_inference() {
 }
 
 #[test]
+fn tenant_scoped_global_ids_do_not_collide_across_boards() {
+    let first = Job::new(
+        "https://acme.jobs.personio.com/job/42",
+        "Engineer",
+        "Acme",
+        AtsType::Personio,
+        Some("42".to_string()),
+    );
+    let second = Job::new(
+        "https://globex.jobs.personio.com/job/42",
+        "Engineer",
+        "Globex",
+        AtsType::Personio,
+        Some("42".to_string()),
+    );
+    assert_eq!(first.global_id, "personio:acme.jobs.personio.com:42");
+    assert_eq!(second.global_id, "personio:globex.jobs.personio.com:42");
+    assert_ne!(first.global_id, second.global_id);
+
+    let taleo = Job::new(
+        "https://phf.tbe.taleo.net/phf1/ats/careers/v2/viewRequisition?org=ACME&cws=1&rid=7",
+        "Engineer",
+        "Acme",
+        AtsType::Taleo,
+        Some("7".to_string()),
+    );
+    assert_eq!(taleo.global_id, "taleo:phf.tbe.taleo.net/ACME:7");
+}
+
+#[test]
+fn normalize_job_derives_remote_and_salary_from_summary() {
+    let mut job = Job::new(
+        "https://example.test/job",
+        "Remote Data Engineer",
+        "Acme",
+        AtsType::Greenhouse,
+        Some("99".to_string()),
+    );
+    job.salary_summary = Some("$120K - $160K".to_string());
+    normalize_job(&mut job);
+    assert_eq!(job.is_remote, Some(true));
+    assert_eq!(job.salary_min, Some(120_000.0));
+    assert_eq!(job.salary_max, Some(160_000.0));
+}
+
+#[test]
 fn normalizes_location_and_language() {
     let mut job = Job::new(
         "https://example.test/job",

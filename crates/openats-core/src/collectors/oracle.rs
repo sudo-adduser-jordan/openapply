@@ -191,26 +191,30 @@ fn first_truthy_value<'a>(item: &'a Value, keys: &[&str]) -> Option<&'a Value> {
     None
 }
 
-async fn fetch_with_retry(
+async fn fetch_once(
     ctx: &CollectorContext,
     api: &str,
     base: &str,
     site: &str,
     offset: i64,
+    expand: Option<&str>,
 ) -> Result<Value> {
+    let mut params = vec![
+        ("onlyData".to_string(), "true".to_string()),
+        (
+            "finder".to_string(),
+            format!(
+                "findReqs;siteNumber={},limit={},offset={}",
+                site, PAGE_LIMIT, offset
+            ),
+        ),
+    ];
+    if let Some(expand) = expand {
+        params.push(("expand".to_string(), expand.to_string()));
+    }
     let options = RequestOptions {
         headers: header_map(&[("Accept", "application/json")]),
-        params: vec![
-            ("onlyData".to_string(), "true".to_string()),
-            (
-                "finder".to_string(),
-                format!(
-                    "findReqs;siteNumber={},limit={},offset={}",
-                    site, PAGE_LIMIT, offset
-                ),
-            ),
-            ("expand".to_string(), "requisitionList".to_string()),
-        ],
+        params,
         max_retries: 3,
         retry_base_delay: 1.5,
         retryable_statuses: vec![429],
@@ -227,6 +231,40 @@ async fn fetch_with_retry(
             code, base, offset
         ))),
         Err(err) => Err(err),
+    }
+}
+
+async fn fetch_with_retry(
+    ctx: &CollectorContext,
+    api: &str,
+    base: &str,
+    site: &str,
+    offset: i64,
+) -> Result<Value> {
+    let not_found = || AppError::not_found(format!("Oracle careers site not found: {base}"));
+    match fetch_once(
+        ctx,
+        api,
+        base,
+        site,
+        offset,
+        Some("requisitionList.secondaryLocations"),
+    )
+    .await
+    {
+        Ok(payload) => return Ok(payload),
+        Err(AppError::CompanyNotFound(_)) => return Err(not_found()),
+        Err(_) => {}
+    }
+    match fetch_once(ctx, api, base, site, offset, Some("requisitionList")).await {
+        Ok(payload) => return Ok(payload),
+        Err(AppError::CompanyNotFound(_)) => return Err(not_found()),
+        Err(_) => {}
+    }
+    match fetch_once(ctx, api, base, site, offset, None).await {
+        Ok(payload) => Ok(payload),
+        Err(AppError::CompanyNotFound(_)) => Err(not_found()),
+        Err(error) => Err(error),
     }
 }
 
@@ -252,9 +290,18 @@ fn unwrap_payload(payload: &Value) -> (Vec<Value>, Option<i64>) {
 
 fn parse_job(item: &Value, base: &str, site: &str, ctx: &CollectorContext) -> Job {
     let obj = item.as_object();
-    let ats_id = first_truthy_string(item, &["Id"])
+    let source_id = first_truthy_string(item, &["Id"])
         .or_else(|| first_truthy_string(item, &["RequisitionNumber"]))
         .unwrap_or_default();
+    let host = url::Url::parse(base)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_lowercase))
+        .unwrap_or_else(|| ctx.company.slug.to_lowercase());
+    let ats_id = if source_id.is_empty() {
+        String::new()
+    } else {
+        format!("{host}:{source_id}")
+    };
     let company = url::Url::parse(base)
         .ok()
         .and_then(|url| url.host_str().map(str::to_string))
@@ -321,7 +368,7 @@ fn parse_job(item: &Value, base: &str, site: &str, ctx: &CollectorContext) -> Jo
     let external_url = first_truthy_string(item, &["ExternalURL"]).unwrap_or_else(|| {
         format!(
             "{}/hcmUI/CandidateExperience/en/sites/{}/job/{}",
-            base, site, ats_id
+            base, site, source_id
         )
     });
     let date_value =
@@ -353,15 +400,10 @@ async fn enrich_one(ctx: &CollectorContext, detail_url: &str, job: &mut Job) {
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(str::to_string)
+        .map(|value| value.rsplit(':').next().unwrap_or(value).to_string())
     else {
         return;
     };
-    if let Some(description) = &job.description {
-        if !description.is_empty() {
-            return;
-        }
-    }
     let options = RequestOptions {
         headers: header_map(&[("Accept", "application/json")]),
         params: vec![
@@ -400,7 +442,28 @@ async fn enrich_one(ctx: &CollectorContext, detail_url: &str, job: &mut Job) {
         }
     }
     if !parts.is_empty() {
-        job.description = Some(truncate_chars(&parts.join("\n\n"), 25_000));
+        let joined = truncate_chars(&parts.join("\n\n"), 25_000);
+        let should_replace = job
+            .description
+            .as_deref()
+            .map(|existing| joined.len() > existing.len())
+            .unwrap_or(true);
+        if should_replace {
+            job.description = Some(joined);
+        }
+    }
+    if let Some(end) = detail.get("ExternalPostedEndDate").and_then(Value::as_str) {
+        if let Some(object) = job.raw.as_mut().and_then(Value::as_object_mut) {
+            object.insert(
+                "ExternalPostedEndDate".to_string(),
+                Value::String(end.to_string()),
+            );
+        }
+    }
+    if job.location.is_none() {
+        if let Some(primary) = detail.get("PrimaryLocation").and_then(Value::as_str) {
+            job.location = Some(primary.to_string());
+        }
     }
 }
 

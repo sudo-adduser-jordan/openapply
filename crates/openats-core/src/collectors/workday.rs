@@ -2,6 +2,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::OnceLock;
 
 use async_trait::async_trait;
+use chrono::{NaiveDate, Utc};
 use futures_util::future::join_all;
 use regex::Regex;
 use reqwest::Method;
@@ -15,7 +16,7 @@ use crate::models::{AtsType, EmploymentType, Job};
 
 const PAGE_LIMIT: usize = 20;
 const QUERY_TOTAL_CAP: i64 = 2000;
-const MAX_SUBDIVISION_DEPTH: usize = 4;
+const MAX_SUBDIVISION_DEPTH: usize = 8;
 const MAX_CONCURRENCY: usize = 10;
 
 const TIMETYPE_TO_EMPLOYMENT_TYPE: &[(&str, EmploymentType)] = &[
@@ -32,7 +33,15 @@ const TIMETYPE_TO_EMPLOYMENT_TYPE: &[(&str, EmploymentType)] = &[
     ("temporary", EmploymentType::Temporary),
 ];
 
-const SUBDIVISION_FACETS: &[&str] = &["jobFamilyGroup", "timeType", "locations", "workerSubType"];
+const SUBDIVISION_FACETS: &[&str] = &[
+    "jobFamilyGroup",
+    "timeType",
+    "locations",
+    "workerSubType",
+    "locationCountry",
+    "Location_Country",
+    "locationRegionStateProvince",
+];
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WorkdayCollector;
@@ -60,6 +69,36 @@ fn url_re() -> &'static Regex {
 fn rollup_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"(?i)^\s*\d+\s+Locations?\s*$").unwrap())
+}
+
+fn posted_on_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)^\s*posted\s+(?:(today)|(yesterday)|(\d{1,2})\s+days?\s+ago)\s*$").unwrap()
+    })
+}
+
+fn listing_posted_day(label: Option<&str>) -> Option<String> {
+    let captures = posted_on_re().captures(label?.trim())?;
+    let back: i64 = if captures.get(1).is_some() {
+        0
+    } else if captures.get(2).is_some() {
+        1
+    } else {
+        captures.get(3)?.as_str().parse().ok()?
+    };
+    let day = Utc::now().date_naive() - chrono::Duration::days(back);
+    Some(format!("{}T00:00:00Z", day.format("%Y-%m-%d")))
+}
+
+fn posting_day(value: Option<&Value>) -> Option<String> {
+    let raw = value?.as_str()?;
+    if raw.len() != 10 {
+        return None;
+    }
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+        .ok()
+        .map(|day| format!("{}T00:00:00Z", day.format("%Y-%m-%d")))
 }
 
 fn tag_re() -> &'static Regex {
@@ -424,7 +463,13 @@ fn parse_job(item: &Value, target: &WorkdayTarget) -> Job {
     if let Some(bullet_fields) = get("bulletFields").filter(|value| is_truthy(*value)) {
         raw.insert("bullet_fields".to_string(), bullet_fields.clone());
     }
-    for key in ["locations", "timeType", "jobFamilyGroup", "remoteType"] {
+    for key in [
+        "locations",
+        "timeType",
+        "jobFamilyGroup",
+        "remoteType",
+        "postedOn",
+    ] {
         if let Some(value) = get(key).filter(|value| is_truthy(*value)) {
             raw.insert(key.to_string(), value.clone());
         }
@@ -447,6 +492,7 @@ fn parse_job(item: &Value, target: &WorkdayTarget) -> Job {
     job.employment_type = employment_type;
     job.department = department;
     job.requisition_id = requisition_id;
+    job.posted_at = listing_posted_day(get("postedOn").and_then(Value::as_str));
     job.raw = if raw.is_empty() {
         None
     } else {
@@ -552,12 +598,32 @@ async fn enrich_one(ctx: &CollectorContext, detail_prefix: &str, job: &mut Job) 
             job.description = Some(truncate_chars(&description, 25_000));
         }
     }
-    if let Some(location) = &job.location {
-        if rollup_re().is_match(location) {
-            let primary = jpi.get("location");
-            let additional = jpi.get("additionalLocations");
-            if let Some(resolved) = format_locations(primary, additional) {
-                job.location = Some(resolved);
+    let primary = jpi.get("location");
+    let additional = jpi.get("additionalLocations");
+    let has_additional = additional
+        .and_then(Value::as_array)
+        .map(|items| !items.is_empty())
+        .unwrap_or(false);
+    if let Some(resolved) = format_locations(primary, additional) {
+        let should_replace = job
+            .location
+            .as_deref()
+            .map(|location| location.trim().is_empty() || rollup_re().is_match(location))
+            .unwrap_or(true)
+            || has_additional;
+        if should_replace {
+            job.location = Some(resolved);
+        }
+    }
+    if let Some(start_date) = jpi.get("startDate") {
+        if let Some(posted) = posting_day(Some(start_date)) {
+            job.posted_at = Some(posted);
+        }
+    }
+    if let (Some(raw), Some(end_date)) = (job.raw.as_mut(), jpi.get("endDate")) {
+        if !end_date.is_null() {
+            if let Some(object) = raw.as_object_mut() {
+                object.insert("endDate".to_string(), end_date.clone());
             }
         }
     }

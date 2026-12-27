@@ -15,6 +15,23 @@ use crate::http::{header_map, RequestOptions};
 use crate::models::{AtsType, EmploymentType, Job, SalaryPeriod};
 
 const BASE_URL: &str = "https://join.com";
+const GRAPHQL_URL: &str = "https://join.com/candidate-api/graphql";
+const JOBS_QUERY: &str = r#"query PublicJobsList($input: PublicJobsQueryInput!) {
+  publicJobs(input: $input) {
+    items {
+      id
+      idParam
+      title
+      createdAt
+      workplaceType
+      remoteType
+      city { cityName countryName }
+      category { name }
+      employmentType { name }
+    }
+    pageInfo { pageCount rowCount }
+  }
+}"#;
 const DETAIL_CONCURRENCY: usize = 8;
 
 #[derive(Debug, Clone, Copy)]
@@ -28,77 +45,115 @@ impl Collector for JoinComCollector {
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
         let company_id = resolve_company_id(ctx).await?;
-        let mut all_jobs = Vec::new();
+        let company_id: i64 = company_id.parse().map_err(|_| {
+            AppError::collector(format!(
+                "join.com company id is not numeric for {}",
+                ctx.company.slug
+            ))
+        })?;
+        let mut by_id: std::collections::BTreeMap<String, Job> = std::collections::BTreeMap::new();
         let mut page: i64 = 1;
         loop {
-            let params = vec![
-                ("locale".to_string(), "en-us".to_string()),
-                ("page".to_string(), page.to_string()),
-                ("pageSize".to_string(), "100".to_string()),
-                ("withAggregations".to_string(), "true".to_string()),
-                ("sort".to_string(), "+title".to_string()),
-            ];
-            let url = format!("{BASE_URL}/api/public/companies/{company_id}/jobs");
+            let body = serde_json::json!({
+                "query": JOBS_QUERY,
+                "variables": {
+                    "input": {
+                        "companyId": company_id,
+                        "paginationPage": {"page": page, "pageSize": 100},
+                        "sort": [
+                            {"name": "title", "direction": "ASC"},
+                            {"name": "id", "direction": "ASC"}
+                        ]
+                    }
+                }
+            });
             let response = ctx
                 .client
-                .request(
-                    Method::GET,
-                    &url,
-                    RequestOptions {
-                        params,
-                        max_retries: 1,
-                        retryable_statuses: Vec::new(),
-                        ..Default::default()
-                    },
+                .post_json_with_headers(
+                    GRAPHQL_URL,
+                    body,
+                    header_map(&[("content-language", "en-us")]),
                 )
                 .await
-                .map_err(|err| match err {
-                    AppError::CompanyNotFound(_) => AppError::collector(format!(
-                        "join.com returned 404 status code, listing jobs for {}",
-                        ctx.company.slug
-                    )),
-                    other => AppError::collector(format!(
-                        "join.com jobs fetch failed for {}: {other}",
-                        ctx.company.slug
-                    )),
-                })?;
-            let payload = response.json::<Value>().await.map_err(|err| {
-                AppError::collector(format!(
-                    "join.com jobs fetch failed for {}: {err}",
-                    ctx.company.slug
-                ))
-            })?;
-            let items = payload
-                .get("items")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            for item in &items {
-                let object = item.as_object().ok_or_else(|| {
+                .map_err(|err| {
                     AppError::collector(format!(
-                        "join.com job entry for {} is not an object",
+                        "join.com publicJobs fetch failed for {}: {err}",
                         ctx.company.slug
                     ))
                 })?;
-                all_jobs.push(parse_job(object, &ctx.company.slug)?);
+            let payload: Value = response.json().await.map_err(|err| {
+                AppError::collector(format!(
+                    "join.com publicJobs returned non-JSON for {}: {err}",
+                    ctx.company.slug
+                ))
+            })?;
+            if payload.get("errors").is_some_and(|e| !e.is_null()) {
+                return Err(AppError::collector(format!(
+                    "join.com publicJobs returned errors for {}: {}",
+                    ctx.company.slug,
+                    payload.get("errors").cloned().unwrap_or(Value::Null)
+                )));
             }
-            let total_pages = payload
-                .get("pagination")
+            let listing = payload
+                .get("data")
                 .and_then(Value::as_object)
-                .and_then(|pagination| pagination.get("totalPages"))
-                .and_then(|value| {
-                    value
-                        .as_i64()
-                        .or_else(|| value.as_u64().map(|n| n as i64))
-                        .or_else(|| value.as_f64().map(|n| n as i64))
-                })
+                .and_then(|data| data.get("publicJobs"))
+                .and_then(Value::as_object)
+                .ok_or_else(|| {
+                    AppError::collector(format!(
+                        "join.com publicJobs is unreadable for {}",
+                        ctx.company.slug
+                    ))
+                })?;
+            let items = listing
+                .get("items")
+                .and_then(Value::as_array)
+                .ok_or_else(|| {
+                    AppError::collector(format!(
+                        "join.com publicJobs items are unreadable for {}",
+                        ctx.company.slug
+                    ))
+                })?;
+            let raw_len = items.len();
+            let mut added = 0usize;
+            for item in items {
+                let Some(object) = item.as_object() else {
+                    continue;
+                };
+                let job = parse_job(object, &ctx.company.slug)?;
+                if let Some(id) = job.ats_id.clone() {
+                    by_id.entry(id).or_insert(job);
+                    added += 1;
+                }
+            }
+            let page_info = listing.get("pageInfo").and_then(Value::as_object);
+            let page_count = page_info
+                .and_then(|info| info.get("pageCount"))
+                .and_then(|v| v.as_i64())
                 .unwrap_or(page);
-            if page >= total_pages {
+            let row_count = page_info
+                .and_then(|info| info.get("rowCount"))
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            if page >= page_count {
+                if row_count > 0 && by_id.is_empty() {
+                    return Err(AppError::collector(format!(
+                        "join.com publicJobs for {} reported {row_count} jobs but returned none",
+                        ctx.company.slug
+                    )));
+                }
                 break;
             }
+            if raw_len == 0 {
+                return Err(AppError::collector(format!(
+                    "join.com publicJobs for {} returned an empty page {page} of {page_count}",
+                    ctx.company.slug
+                )));
+            }
+            let _ = added;
             page += 1;
         }
-
+        let mut all_jobs: Vec<Job> = by_id.into_values().collect();
         if ctx.include_descriptions && !all_jobs.is_empty() {
             enrich_with_details(ctx, &mut all_jobs).await;
         }
@@ -167,8 +222,7 @@ async fn resolve_company_id(ctx: &CollectorContext) -> Result<String> {
             Method::GET,
             &url,
             RequestOptions {
-                max_retries: 1,
-                retryable_statuses: Vec::new(),
+                max_retries: 3,
                 ..Default::default()
             },
         )
@@ -264,6 +318,7 @@ fn parse_job(item: &Map<String, Value>, company_slug: &str) -> Result<Job> {
         "employmentType",
         "remoteWork",
         "workplaceType",
+        "remoteType",
     ] {
         if let Some(value) = item.get(key) {
             if python_truthy(value) {
@@ -274,6 +329,19 @@ fn parse_job(item: &Map<String, Value>, company_slug: &str) -> Result<Job> {
 
     let location = flatten_location(item.get("location"), item.get("city"));
     let department = name_or_none(item.get("department"));
+    let employment_type_raw = name_or_none(item.get("employmentType"));
+    let employment_type = employment_type_raw.as_deref().and_then(map_employment_type);
+    let is_remote = match item
+        .get("workplaceType")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .map(str::to_uppercase)
+        .as_deref()
+    {
+        Some("REMOTE") => Some(true),
+        Some("ONSITE") => Some(false),
+        _ => None,
+    };
 
     let id_value = item
         .get("id")
@@ -307,6 +375,8 @@ fn parse_job(item: &Map<String, Value>, company_slug: &str) -> Result<Job> {
     job.language = language;
     job.department = department;
     job.posted_at = posted_at;
+    job.employment_type = employment_type.map(str::to_string);
+    job.is_remote = is_remote;
     job.raw = if raw.is_empty() {
         None
     } else {

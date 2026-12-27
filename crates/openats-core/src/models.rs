@@ -356,7 +356,11 @@ impl Job {
         match valid_ats_id(&self.ats_id) {
             Some(id) => {
                 self.ats_id = Some(id.clone());
-                self.global_id = format!("{}:{}", self.ats_type.as_str(), id);
+                let tenant = posting_tenant(self.ats_type, &self.url);
+                self.global_id = match tenant {
+                    Some(tenant) => format!("{}:{}:{}", self.ats_type.as_str(), tenant, id),
+                    None => format!("{}:{}", self.ats_type.as_str(), id),
+                };
             }
             None => {
                 self.global_id = Uuid::new_v4().to_string();
@@ -398,6 +402,39 @@ impl Job {
             }
         }
     }
+}
+
+fn posting_tenant(ats_type: AtsType, url: &str) -> Option<String> {
+    if !matches!(
+        ats_type,
+        AtsType::Avature
+            | AtsType::Bamboohr
+            | AtsType::Cornerstone
+            | AtsType::Eightfold
+            | AtsType::Icims
+            | AtsType::Personio
+            | AtsType::Phenom
+            | AtsType::Successfactors
+            | AtsType::Taleo
+    ) {
+        return None;
+    }
+    let parsed = url::Url::parse(url.trim()).ok()?;
+    let host = parsed.host_str()?.trim_start_matches("www.").to_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    if matches!(ats_type, AtsType::Taleo) {
+        let org = parsed
+            .query_pairs()
+            .find(|(key, _)| key == "org")
+            .map(|(_, value)| value.trim().to_uppercase())
+            .filter(|value| !value.is_empty());
+        if let Some(org) = org {
+            return Some(format!("{host}/{org}"));
+        }
+    }
+    Some(host)
 }
 
 pub fn now_iso() -> String {

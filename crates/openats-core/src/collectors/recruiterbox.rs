@@ -257,7 +257,6 @@ async fn fetch_page(ctx: &CollectorContext, slug: &str, offset: usize) -> Result
                 params,
                 max_retries: MAX_RETRIES,
                 retry_base_delay: RETRY_BASE_DELAY,
-                retryable_statuses: vec![429],
                 allow_not_found: true,
                 ..Default::default()
             },

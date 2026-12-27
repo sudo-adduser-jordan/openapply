@@ -1,8 +1,10 @@
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 use reqwest::Method;
 use serde_json::{Map, Value};
 
-use crate::collectors::helpers::{parse_iso_datetime, truncate_chars, value_to_string};
+use crate::collectors::helpers::{parse_iso_datetime, strip_html, truncate_chars, value_to_string};
 use crate::collectors::{Collector, CollectorContext};
 use crate::error::Result;
 use crate::http::{header_map, RequestOptions};
@@ -49,10 +51,17 @@ impl Collector for WorkableCollector {
     }
 
     async fn fetch(&self, ctx: &CollectorContext) -> Result<Vec<Job>> {
-        let url = format!(
-            "https://apply.workable.com/api/v1/widget/accounts/{}",
-            ctx.company.slug
-        );
+        let url = if ctx.include_descriptions {
+            format!(
+                "https://apply.workable.com/api/v1/widget/accounts/{}?details=true",
+                ctx.company.slug
+            )
+        } else {
+            format!(
+                "https://apply.workable.com/api/v1/widget/accounts/{}",
+                ctx.company.slug
+            )
+        };
         let options = RequestOptions {
             headers: header_map(&[("User-Agent", USER_AGENT), ("Accept", "application/json")]),
             max_retries: MAX_RETRIES,
@@ -63,10 +72,17 @@ impl Collector for WorkableCollector {
         let response = ctx.client.request(Method::GET, &url, options).await?;
         let payload: Value = response.json().await?;
         let mut jobs = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
         if let Some(items) = payload.get("jobs").and_then(Value::as_array) {
             for item in items {
                 if let Some(job) = parse_job(ctx, item) {
-                    jobs.push(job);
+                    if let Some(id) = job.ats_id.clone() {
+                        if seen.insert(id) {
+                            jobs.push(job);
+                        }
+                    } else {
+                        jobs.push(job);
+                    }
                 }
             }
         }
@@ -82,6 +98,29 @@ impl Collector for WorkableCollector {
         let Some(shortcode) = job.ats_id.as_deref().filter(|value| !value.is_empty()) else {
             return Ok(None);
         };
+        let detail_url = format!(
+            "https://apply.workable.com/api/v2/accounts/{}/jobs/{}",
+            ctx.company.slug, shortcode
+        );
+        let detail_options = RequestOptions {
+            headers: header_map(&[("User-Agent", USER_AGENT), ("Accept", "application/json")]),
+            max_retries: 1,
+            allow_not_found: true,
+            ..Default::default()
+        };
+        if let Ok(response) = ctx
+            .client
+            .request(Method::GET, &detail_url, detail_options)
+            .await
+        {
+            if response.status().as_u16() == 200 {
+                if let Ok(detail) = response.json::<Value>().await {
+                    if let Some(description) = posting_body(&detail) {
+                        return Ok(Some(truncate_chars(&description, 25_000)));
+                    }
+                }
+            }
+        }
         let url = format!(
             "https://apply.workable.com/{}/jobs/view/{}.md",
             ctx.company.slug, shortcode
@@ -103,11 +142,11 @@ impl Collector for WorkableCollector {
             Ok(text) => text,
             Err(_) => return Ok(None),
         };
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
+        let cleaned = strip_markdown_wrapper(&text);
+        if cleaned.is_empty() {
             Ok(None)
         } else {
-            Ok(Some(truncate_chars(trimmed, 25_000)))
+            Ok(Some(truncate_chars(&cleaned, 25_000)))
         }
     }
 
@@ -130,6 +169,35 @@ impl Collector for WorkableCollector {
         Ok(())
     }
 }
+fn posting_body(item: &Value) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for key in ["description", "requirements", "benefits"] {
+        if let Some(text) = item.get(key).and_then(Value::as_str) {
+            let stripped = strip_html(text);
+            let trimmed = stripped.trim();
+            if !trimmed.is_empty() && !parts.iter().any(|part| part == trimmed) {
+                parts.push(trimmed.to_string());
+            }
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(truncate_chars(&parts.join("\n\n"), 25_000))
+    }
+}
+
+fn strip_markdown_wrapper(text: &str) -> String {
+    let mut body = text.trim();
+    if let Some(index) = body.find("## Description") {
+        body = body[index + "## Description".len()..].trim_start();
+    }
+    if let Some(index) = body.find("## Apply") {
+        body = body[..index].trim_end();
+    }
+    body.to_string()
+}
+
 fn is_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -187,16 +255,10 @@ fn country_name_to_iso(value: Option<&Value>) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    let key = trimmed.to_lowercase();
-    if key.chars().count() == 2 {
-        if key == "uk" {
-            Some("GB".to_string())
-        } else {
-            None
-        }
-    } else {
-        crate::countries::infer_country_iso(Some(key.as_str()))
+    if trimmed.eq_ignore_ascii_case("uk") {
+        return Some("GB".to_string());
     }
+    crate::countries::infer_country_iso(Some(trimmed))
 }
 
 fn extract_country_iso(item: &Value) -> Option<String> {
@@ -309,8 +371,7 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
         None => match first_truthy(&[item.get("code")]) {
             Some(value) => value_to_string(Some(value)).unwrap_or_default(),
             None => match item.get("id") {
-                None => String::new(),
-                Some(Value::Null) => "None".to_string(),
+                None | Some(Value::Null) => String::new(),
                 Some(value) => value_to_string(Some(value)).unwrap_or_default(),
             },
         },
@@ -330,16 +391,18 @@ fn parse_job(ctx: &CollectorContext, item: &Value) -> Option<Job> {
         .and_then(Value::as_str)
         .map(str::to_string);
 
-    let mut job = Job::new(
-        url,
-        title,
-        ctx.company.slug.clone(),
-        AtsType::Workable,
-        Some(ats_id),
-    );
+    let company = if ctx.company.name.trim().is_empty() {
+        ctx.company.slug.clone()
+    } else {
+        ctx.company.name.clone()
+    };
+    let mut job = Job::new(url, title, company, AtsType::Workable, Some(ats_id));
     job.location = location;
     job.country_iso = country_iso;
     job.language = language;
+    if ctx.include_descriptions {
+        job.description = posting_body(item);
+    }
     job.is_remote = is_remote;
     job.department = department;
     job.employment_type = employment_type;
