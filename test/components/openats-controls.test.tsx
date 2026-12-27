@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { OpenatsControls } from '@/components/OpenatsControls'
 import {
+    cancelOpenatsCollection,
     getOpenatsCollections,
     pauseOpenatsCollection,
     resumeOpenatsCollection,
@@ -35,7 +36,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 vi.mock('@/lib/backend', () => ({
     cancelOpenatsCollection: vi.fn(),
     collectAll: vi.fn(),
-    getOpenatsCollections: vi.fn().mockResolvedValue({ revision: 0, active: [], last_finished: null }),
+    getOpenatsCollections: vi.fn().mockResolvedValue({ revision: 0, active: [], queued: [], last_finished: null }),
     getOpenatsProgress: vi.fn().mockResolvedValue(null),
     startOpenatsCollection: vi.fn(),
     pauseOpenatsCollection: vi.fn(),
@@ -95,6 +96,7 @@ describe('OpenatsControls', () => {
                     },
                 },
             ],
+            queued: [],
             last_finished: null,
         })
         render(<OpenatsControls companies={companies} />)
@@ -116,7 +118,7 @@ describe('OpenatsControls', () => {
 
         fireEvent.click(collectButton)
         await waitFor(() => {
-            expect(startOpenatsCollection).toHaveBeenCalledWith('company', ['walmart'], { concurrent: false })
+            expect(startOpenatsCollection).toHaveBeenCalledWith('company', ['walmart'])
         })
     })
 
@@ -258,6 +260,7 @@ describe('OpenatsControls', () => {
                     },
                 },
             ],
+            queued: [],
             last_finished: null,
         })
         render(<OpenatsControls companies={companies} watchlists={watchlists} />)
@@ -279,12 +282,12 @@ describe('OpenatsControls', () => {
 
         fireEvent.click(addButton)
         await waitFor(() => {
-            expect(startOpenatsCollection).toHaveBeenCalledWith('watchlist', ['1000'], { concurrent: false })
+            expect(startOpenatsCollection).toHaveBeenCalledWith('watchlist', ['1000'])
         })
         expect(await screen.findByText('Watchlist: 1000')).toBeInTheDocument()
     })
 
-    it('allows adding another collection and runs other jobs while one is active', async () => {
+    it('queues another collection while one is active', async () => {
         const activeJob = {
             id: 1,
             key: 'watchlist:500',
@@ -309,26 +312,17 @@ describe('OpenatsControls', () => {
             kind: 'company',
             targets: ['walmart'],
             label: 'Company: walmart',
-            paused: false,
-            progress: {
-                processed: 0,
-                total: 0,
-                jobs_collected: 0,
-                jobs_persisted: 0,
-                failures: 0,
-                done: false,
-                paused: false,
-                job_id: 2,
-            },
         }
         vi.mocked(getOpenatsCollections).mockResolvedValue({
             revision: 2,
             active: [activeJob],
+            queued: [],
             last_finished: null,
         })
         vi.mocked(startOpenatsCollection).mockResolvedValue({
             revision: 3,
-            active: [activeJob, newJob],
+            active: [activeJob],
+            queued: [newJob],
             last_finished: null,
         })
         const watchlists = [
@@ -361,12 +355,12 @@ describe('OpenatsControls', () => {
         fireEvent.click(screen.getByRole('option', { name: /Walmart/ }))
         fireEvent.click(screen.getByRole('button', { name: 'Collect company' }))
         await waitFor(() => {
-            expect(startOpenatsCollection).toHaveBeenCalledWith('company', ['walmart'], { concurrent: false })
+            expect(startOpenatsCollection).toHaveBeenCalledWith('company', ['walmart'])
         })
         expect(await screen.findByText('Company: walmart')).toBeInTheDocument()
     })
 
-    it('shows multiple collections running concurrently with independent progress', async () => {
+    it('shows one running collection and the remaining jobs in the queue', async () => {
         const allJob = {
             id: 1,
             key: 'all',
@@ -391,43 +385,42 @@ describe('OpenatsControls', () => {
             kind: 'watchlist',
             targets: ['1000'],
             label: 'Watchlist: 1000',
-            paused: false,
-            progress: {
-                processed: 2,
-                total: 4,
-                jobs_collected: 5,
-                jobs_persisted: 5,
-                failures: 0,
-                done: false,
-                paused: false,
-                job_id: 2,
-            },
         }
         vi.mocked(getOpenatsCollections).mockResolvedValue({
             revision: 4,
-            active: [allJob, watchlistJob],
+            active: [allJob],
+            queued: [watchlistJob],
             last_finished: null,
         })
         render(<OpenatsControls companies={companies} />)
         expect(await screen.findByText('All companies')).toBeInTheDocument()
+        expect(screen.getByText('Running collection')).toBeInTheDocument()
+        expect(screen.getByText('1 running')).toBeInTheDocument()
+        expect(screen.getByText('Queued collections')).toBeInTheDocument()
+        expect(screen.getByText('1 queued')).toBeInTheDocument()
+        expect(screen.getByText('1.')).toBeInTheDocument()
         expect(screen.getByText('Watchlist: 1000')).toBeInTheDocument()
-        expect(screen.getByText('2 running')).toBeInTheDocument()
-        expect(screen.queryByText(/Queued/)).not.toBeInTheDocument()
 
         await act(async () => {
             eventBus.emit('openats-progress', {
                 processed: 3,
-                total: 4,
+                total: 10,
                 jobs_collected: 6,
                 jobs_persisted: 6,
                 failures: 0,
                 done: false,
                 paused: false,
-                job_id: 2,
+                job_id: 1,
             })
         })
 
-        expect(await screen.findByText('3 / 4 companies · 75%')).toBeInTheDocument()
+        expect(await screen.findByText('3 / 10 companies · 30%')).toBeInTheDocument()
+
+        vi.mocked(cancelOpenatsCollection).mockResolvedValue(true)
+        fireEvent.click(screen.getByRole('button', { name: 'Remove Watchlist: 1000 from queue' }))
+        await waitFor(() => {
+            expect(cancelOpenatsCollection).toHaveBeenCalledWith(2)
+        })
     })
 
     it('clears the selection when the company input changes', () => {

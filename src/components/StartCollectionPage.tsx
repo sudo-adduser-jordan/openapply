@@ -31,7 +31,7 @@ export function StartCollectionPage() {
         setBusy(true)
         setError(null)
         try {
-            await collectAll({ concurrent: false, includeDescriptions: true })
+            await collectAll({ includeDescriptions: true })
             jobs.retry()
             watchlists.retry()
             companies.retry()

@@ -47,21 +47,25 @@ enum CollectionRequest {
 struct CollectionJobSpec {
     id: u64,
     request: CollectionRequest,
-    concurrent: bool,
     include_descriptions: bool,
 }
 
-struct ActiveCollection {
+struct QueuedCollection {
     id: u64,
     key: String,
     kind: String,
     targets: Vec<String>,
     label: String,
     request: CollectionRequest,
-    started: StdInstant,
+    include_descriptions: bool,
     cancel: CancellationToken,
     pause: PauseControl,
     progress: Arc<StdMutex<PipelineProgress>>,
+}
+
+struct ActiveCollection {
+    job: QueuedCollection,
+    started: StdInstant,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -95,13 +99,16 @@ struct FinishedCollectionSnapshot {
 struct CollectionsSnapshot {
     revision: u64,
     active: Vec<ActiveCollectionSnapshot>,
+    queued: Vec<CollectionJobSnapshot>,
     last_finished: Option<FinishedCollectionSnapshot>,
 }
 
 struct CollectionsState {
     revision: u64,
     next_id: u64,
-    active: Vec<ActiveCollection>,
+    active: Option<ActiveCollection>,
+    queued: Vec<QueuedCollection>,
+    worker_running: bool,
     waiters: HashMap<u64, oneshot::Sender<Result<PipelineSummary, String>>>,
     last_finished: Option<FinishedCollectionSnapshot>,
     background_paused: Vec<u64>,
@@ -119,7 +126,9 @@ impl Default for OpenatsState {
             collections: Arc::new(Mutex::new(CollectionsState {
                 revision: 0,
                 next_id: 1,
-                active: Vec::new(),
+                active: None,
+                queued: Vec::new(),
+                worker_running: false,
                 waiters: HashMap::new(),
                 last_finished: None,
                 background_paused: Vec::new(),
@@ -152,7 +161,7 @@ async fn begin_mutation(state: &OpenatsState) -> Result<MutationGuard, String> {
         flag: state.mutation_active.clone(),
     };
     let collections = state.collections.lock().await;
-    if !collections.active.is_empty() {
+    if collections.active.is_some() || !collections.queued.is_empty() {
         return Err("Wait for active collections to finish or cancel them first".to_string());
     }
     drop(collections);
@@ -413,17 +422,21 @@ fn clone_progress(progress: &Arc<StdMutex<PipelineProgress>>) -> PipelineProgres
         .clone()
 }
 
+fn collection_job_snapshot(job: &QueuedCollection) -> CollectionJobSnapshot {
+    CollectionJobSnapshot {
+        id: job.id,
+        key: job.key.clone(),
+        kind: job.kind.clone(),
+        targets: job.targets.clone(),
+        label: job.label.clone(),
+    }
+}
+
 fn active_collection_snapshot(active: &ActiveCollection) -> ActiveCollectionSnapshot {
     ActiveCollectionSnapshot {
-        job: CollectionJobSnapshot {
-            id: active.id,
-            key: active.key.clone(),
-            kind: active.kind.clone(),
-            targets: active.targets.clone(),
-            label: active.label.clone(),
-        },
-        paused: active.pause.is_paused(),
-        progress: clone_progress(&active.progress),
+        job: collection_job_snapshot(&active.job),
+        paused: active.job.pause.is_paused(),
+        progress: clone_progress(&active.job.progress),
     }
 }
 
@@ -435,6 +448,7 @@ fn collections_snapshot(state: &CollectionsState) -> CollectionsSnapshot {
             .iter()
             .map(active_collection_snapshot)
             .collect(),
+        queued: state.queued.iter().map(collection_job_snapshot).collect(),
         last_finished: state.last_finished.clone(),
     }
 }
@@ -570,13 +584,30 @@ fn build_collection_spec(
     }
 }
 
+fn collection_conflict(
+    state: &CollectionsState,
+    key: &str,
+    request: &CollectionRequest,
+) -> Option<(String, String, bool)> {
+    if let Some(active) = state.active.as_ref() {
+        let job = &active.job;
+        if job.key == key || requests_overlap(&job.request, request) {
+            return Some((job.key.clone(), job.label.clone(), true));
+        }
+    }
+    state
+        .queued
+        .iter()
+        .find(|job| job.key == key || requests_overlap(&job.request, request))
+        .map(|job| (job.key.clone(), job.label.clone(), false))
+}
+
 async fn start_collection(
     app: &AppHandle,
     state: &OpenatsState,
     kind: &str,
     targets: Vec<String>,
     skip: Vec<String>,
-    concurrent: bool,
     include_descriptions: bool,
     wait_for_result: bool,
 ) -> Result<
@@ -593,22 +624,25 @@ async fn start_collection(
     } else {
         (None, None)
     };
-    let (snapshot, job, cancel, pause, progress) = {
+    let (snapshot, start_worker) = {
         let mut collections = state.collections.lock().await;
         if state.mutation_active.load(Ordering::Acquire) {
             return Err("A database maintenance operation is in progress".to_string());
         }
-        if let Some(active) = collections
-            .active
-            .iter()
-            .find(|active| active.key == key || requests_overlap(&active.request, &request))
+        if let Some((conflict_key, conflict_label, is_running)) =
+            collection_conflict(&collections, &key, &request)
         {
-            if active.key == key {
-                return Err("This collection is already running".to_string());
+            if conflict_key == key {
+                return Err(if is_running {
+                    "This collection is already running".to_string()
+                } else {
+                    "This collection is already queued".to_string()
+                });
             }
             return Err(format!(
-                "This collection overlaps with the running job: {}",
-                active.label
+                "This collection overlaps with the {} job: {}",
+                if is_running { "running" } else { "queued" },
+                conflict_label
             ));
         }
         let id = collections.next_id;
@@ -616,52 +650,73 @@ async fn start_collection(
         if let Some(sender) = sender {
             collections.waiters.insert(id, sender);
         }
-        let cancel = CancellationToken::new();
-        let pause = PauseControl::new();
-        let progress = Arc::new(StdMutex::new(PipelineProgress {
-            job_id: Some(id),
-            paused: false,
-            ..PipelineProgress::default()
-        }));
-        collections.active.push(ActiveCollection {
+        collections.queued.push(QueuedCollection {
             id,
-            key: key.clone(),
-            kind: kind.clone(),
-            targets: targets.clone(),
-            label: label.clone(),
-            request: request.clone(),
-            started: StdInstant::now(),
-            cancel: cancel.clone(),
-            pause: pause.clone(),
-            progress: progress.clone(),
+            key,
+            kind,
+            targets,
+            label,
+            request,
+            include_descriptions,
+            cancel: CancellationToken::new(),
+            pause: PauseControl::new(),
+            progress: Arc::new(StdMutex::new(PipelineProgress {
+                job_id: Some(id),
+                paused: false,
+                ..PipelineProgress::default()
+            })),
         });
         collections.revision += 1;
-        let snapshot = collections_snapshot(&collections);
-        let job = CollectionJobSpec {
-            id,
-            request,
-            concurrent,
-            include_descriptions,
-        };
-        (snapshot, job, cancel, pause, progress)
+        let start_worker = !collections.worker_running;
+        if start_worker {
+            collections.worker_running = true;
+        }
+        (collections_snapshot(&collections), start_worker)
     };
     emit_collections_snapshot(app, &snapshot);
-    let app_handle = app.clone();
-    let collections = state.collections.clone();
-    tauri::async_runtime::spawn(async move {
-        let result = AssertUnwindSafe(execute_collection_job(
-            &app_handle,
-            &job,
-            cancel,
-            pause,
-            progress,
-        ))
-        .catch_unwind()
-        .await
-        .unwrap_or_else(|_| Err("Collection job panicked".to_string()));
-        finish_collection(&app_handle, collections, job.id, result).await;
-    });
+    if start_worker {
+        let app_handle = app.clone();
+        let collections = state.collections.clone();
+        tauri::async_runtime::spawn(async move {
+            run_collection_queue(app_handle, collections).await;
+        });
+    }
     Ok((snapshot, receiver))
+}
+
+async fn run_collection_queue(app: AppHandle, collections: Arc<Mutex<CollectionsState>>) {
+    loop {
+        let next = {
+            let mut state = collections.lock().await;
+            if state.queued.is_empty() {
+                state.worker_running = false;
+                break;
+            }
+            let queued = state.queued.remove(0);
+            let job = CollectionJobSpec {
+                id: queued.id,
+                request: queued.request.clone(),
+                include_descriptions: queued.include_descriptions,
+            };
+            let cancel = queued.cancel.clone();
+            let pause = queued.pause.clone();
+            let progress = queued.progress.clone();
+            state.active = Some(ActiveCollection {
+                job: queued,
+                started: StdInstant::now(),
+            });
+            state.revision += 1;
+            let snapshot = collections_snapshot(&state);
+            (job, cancel, pause, progress, snapshot)
+        };
+        let (job, cancel, pause, progress, snapshot) = next;
+        emit_collections_snapshot(&app, &snapshot);
+        let result = AssertUnwindSafe(execute_collection_job(&app, &job, cancel, pause, progress))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|_| Err("Collection job panicked".to_string()));
+        finish_collection(&app, collections.clone(), job.id, result).await;
+    }
 }
 
 async fn execute_collection_job(
@@ -691,7 +746,6 @@ async fn execute_collection_job(
                 &db,
                 &parquet,
                 skip,
-                job.concurrent,
                 job.include_descriptions,
                 cancel,
                 pause,
@@ -704,7 +758,6 @@ async fn execute_collection_job(
                 &db,
                 &parquet,
                 companies,
-                job.concurrent,
                 job.include_descriptions,
                 cancel,
                 pause,
@@ -718,7 +771,6 @@ async fn execute_collection_job(
                 &parquet,
                 ats,
                 skip,
-                job.concurrent,
                 job.include_descriptions,
                 cancel,
                 pause,
@@ -735,7 +787,6 @@ async fn execute_collection_job(
                 &parquet,
                 watchlist.as_deref(),
                 skip_ats,
-                job.concurrent,
                 job.include_descriptions,
                 cancel,
                 pause,
@@ -755,16 +806,20 @@ async fn finish_collection(
 ) {
     let snapshot = {
         let mut state = collections.lock().await;
-        let Some(index) = state.active.iter().position(|active| active.id == id) else {
+        let Some(active) = state.active.take() else {
             return;
         };
-        let active = state.active.remove(index);
-        let mut event = WideEvent::start_at("collection_job", active.started);
+        if active.job.id != id {
+            state.active = Some(active);
+            return;
+        }
+        let ActiveCollection { job, started } = active;
+        let mut event = WideEvent::start_at("collection_job", started);
         event
-            .set("job_id", active.id)
-            .set("key", active.key.clone())
-            .set("kind", active.kind.clone())
-            .set("targets_count", active.targets.len() as u64);
+            .set("job_id", job.id)
+            .set("key", job.key.clone())
+            .set("kind", job.kind.clone())
+            .set("targets_count", job.targets.len() as u64);
         match &result {
             Ok(summary) => {
                 let status = if summary.cancelled {
@@ -788,9 +843,9 @@ async fn finish_collection(
         event.emit();
         let finished = match &result {
             Ok(summary) => FinishedCollectionSnapshot {
-                id: active.id,
-                key: active.key.clone(),
-                label: active.label.clone(),
+                id: job.id,
+                key: job.key.clone(),
+                label: job.label.clone(),
                 status: if summary.cancelled {
                     "cancelled".to_string()
                 } else {
@@ -800,16 +855,16 @@ async fn finish_collection(
                 error: None,
             },
             Err(error) => FinishedCollectionSnapshot {
-                id: active.id,
-                key: active.key.clone(),
-                label: active.label.clone(),
+                id: job.id,
+                key: job.key.clone(),
+                label: job.label.clone(),
                 status: "failed".to_string(),
                 summary: None,
                 error: Some(error.clone()),
             },
         };
         state.last_finished = Some(finished);
-        if let Some(waiter) = state.waiters.remove(&active.id) {
+        if let Some(waiter) = state.waiters.remove(&job.id) {
             let _ = waiter.send(result);
         }
         state.revision += 1;
@@ -824,20 +879,10 @@ async fn start_and_wait(
     kind: &str,
     targets: Vec<String>,
     skip: Vec<String>,
-    concurrent: bool,
     include_descriptions: bool,
 ) -> Result<PipelineSummary, String> {
-    let (_, receiver) = start_collection(
-        app,
-        state,
-        kind,
-        targets,
-        skip,
-        concurrent,
-        include_descriptions,
-        true,
-    )
-    .await?;
+    let (_, receiver) =
+        start_collection(app, state, kind, targets, skip, include_descriptions, true).await?;
     match receiver {
         Some(receiver) => match receiver.await {
             Ok(result) => result,
@@ -852,16 +897,13 @@ async fn openats_collect_all(
     app: AppHandle,
     state: State<'_, OpenatsState>,
     skip: Option<Vec<String>>,
-    concurrent: Option<bool>,
     include_descriptions: Option<bool>,
 ) -> Result<PipelineSummary, String> {
     let skip_values = skip.unwrap_or_default();
-    let concurrent = concurrent.unwrap_or(false);
     let include_descriptions = include_descriptions.unwrap_or(true);
     let mut event = WideEvent::start("openats_collect_all");
     event
         .set("skip_count", skip_values.len() as u64)
-        .set("concurrent", concurrent)
         .set("include_descriptions", include_descriptions);
     let result = start_and_wait(
         &app,
@@ -869,7 +911,6 @@ async fn openats_collect_all(
         "all",
         Vec::new(),
         skip_values,
-        concurrent,
         include_descriptions,
     )
     .await;
@@ -898,19 +939,16 @@ async fn openats_start_collection(
     kind: String,
     targets: Option<Vec<String>>,
     skip: Option<Vec<String>>,
-    concurrent: Option<bool>,
     include_descriptions: Option<bool>,
 ) -> Result<CollectionsSnapshot, String> {
     let targets = targets.unwrap_or_default();
     let skip = skip.unwrap_or_default();
-    let concurrent = concurrent.unwrap_or(false);
     let include_descriptions = include_descriptions.unwrap_or(true);
     let mut event = WideEvent::start("openats_start_collection");
     event
         .set("kind", kind.clone())
         .set("targets_count", targets.len() as u64)
         .set("skip_count", skip.len() as u64)
-        .set("concurrent", concurrent)
         .set("include_descriptions", include_descriptions);
     let result = async {
         let (snapshot, _) = start_collection(
@@ -919,7 +957,6 @@ async fn openats_start_collection(
             &kind,
             targets,
             skip,
-            concurrent,
             include_descriptions,
             false,
         )
@@ -931,6 +968,7 @@ async fn openats_start_collection(
         Ok(snapshot) => {
             event
                 .set("active_count", snapshot.active.len() as u64)
+                .set("queued_count", snapshot.queued.len() as u64)
                 .success();
         }
         Err(error) => {
@@ -950,6 +988,7 @@ async fn openats_collections(
     let snapshot = collections_snapshot(&guard);
     event
         .set("active_count", snapshot.active.len() as u64)
+        .set("queued_count", snapshot.queued.len() as u64)
         .success()
         .emit();
     Ok(snapshot)
@@ -960,10 +999,10 @@ async fn openats_progress(
     state: State<'_, OpenatsState>,
 ) -> Result<Option<PipelineProgress>, String> {
     let guard = state.collections.lock().await;
-    let Some(active) = guard.active.last() else {
+    let Some(active) = guard.active.as_ref() else {
         return Ok(None);
     };
-    Ok(Some(clone_progress(&active.progress)))
+    Ok(Some(clone_progress(&active.job.progress)))
 }
 
 async fn set_collections_paused(
@@ -975,21 +1014,21 @@ async fn set_collections_paused(
     let (progress_updates, snapshot) = {
         let mut state = state.collections.lock().await;
         let mut progress_updates = Vec::new();
-        for active in &state.active {
-            if job_id.is_some_and(|id| active.id != id) {
-                continue;
+        if let Some(active) = state.active.as_ref() {
+            let job = &active.job;
+            if !job_id.is_some_and(|id| job.id != id) {
+                if paused {
+                    job.pause.pause();
+                } else {
+                    job.pause.resume();
+                }
+                let mut latest = job
+                    .progress
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                latest.paused = paused;
+                progress_updates.push(latest.clone());
             }
-            if paused {
-                active.pause.pause();
-            } else {
-                active.pause.resume();
-            }
-            let mut latest = active
-                .progress
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            latest.paused = paused;
-            progress_updates.push(latest.clone());
         }
         if progress_updates.is_empty() {
             return Ok(false);
@@ -1055,18 +1094,18 @@ fn pause_collections_for_background(
 ) -> (Vec<u64>, Vec<PipelineProgress>) {
     let mut paused_ids = Vec::new();
     let mut progress_updates = Vec::new();
-    for active in &collections.active {
-        let mut latest = active
+    if let Some(active) = collections.active.as_ref() {
+        let job = &active.job;
+        let mut latest = job
             .progress
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        if latest.paused || latest.done {
-            continue;
+        if !latest.paused && !latest.done {
+            job.pause.pause();
+            latest.paused = true;
+            paused_ids.push(job.id);
+            progress_updates.push(latest.clone());
         }
-        active.pause.pause();
-        latest.paused = true;
-        paused_ids.push(active.id);
-        progress_updates.push(latest.clone());
     }
     if !paused_ids.is_empty() {
         collections.background_paused = paused_ids.clone();
@@ -1081,20 +1120,19 @@ fn resume_collections_from_background(collections: &mut CollectionsState) -> Vec
         return Vec::new();
     }
     let mut progress_updates = Vec::new();
-    for active in &collections.active {
-        if !paused_ids.contains(&active.id) {
-            continue;
+    if let Some(active) = collections.active.as_ref() {
+        let job = &active.job;
+        if paused_ids.contains(&job.id) {
+            let mut latest = job
+                .progress
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if !latest.done {
+                job.pause.resume();
+                latest.paused = false;
+                progress_updates.push(latest.clone());
+            }
         }
-        let mut latest = active
-            .progress
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if latest.done {
-            continue;
-        }
-        active.pause.resume();
-        latest.paused = false;
-        progress_updates.push(latest.clone());
     }
     if !progress_updates.is_empty() {
         collections.revision += 1;
@@ -1146,21 +1184,71 @@ async fn openats_resume_from_background(
     Ok(true)
 }
 
-async fn cancel_collections(state: &OpenatsState, job_id: Option<u64>) -> bool {
-    let collections = state.collections.lock().await;
-    let mut cancelled = false;
-    for active in &collections.active {
-        if job_id.is_some_and(|id| active.id != id) {
-            continue;
+fn cancelled_summary() -> PipelineSummary {
+    PipelineSummary {
+        cancelled: true,
+        ..PipelineSummary::default()
+    }
+}
+
+async fn cancel_collections(app: &AppHandle, state: &OpenatsState, job_id: Option<u64>) -> bool {
+    let (cancelled, snapshot, queued_waiters) = {
+        let mut collections = state.collections.lock().await;
+        let mut cancelled = false;
+        let mut snapshot = None;
+        let mut queued_waiters = Vec::new();
+        match job_id {
+            None => {
+                if let Some(active) = collections.active.as_ref() {
+                    active.job.cancel.cancel();
+                    cancelled = true;
+                }
+                if !collections.queued.is_empty() {
+                    cancelled = true;
+                    for job in std::mem::take(&mut collections.queued) {
+                        if let Some(waiter) = collections.waiters.remove(&job.id) {
+                            queued_waiters.push(waiter);
+                        }
+                    }
+                    collections.revision += 1;
+                    snapshot = Some(collections_snapshot(&collections));
+                }
+            }
+            Some(id) => {
+                if collections
+                    .active
+                    .as_ref()
+                    .is_some_and(|active| active.job.id == id)
+                {
+                    if let Some(active) = collections.active.as_ref() {
+                        active.job.cancel.cancel();
+                    }
+                    cancelled = true;
+                } else if let Some(index) = collections.queued.iter().position(|job| job.id == id) {
+                    let job = collections.queued.remove(index);
+                    if let Some(waiter) = collections.waiters.remove(&job.id) {
+                        queued_waiters.push(waiter);
+                    }
+                    collections.revision += 1;
+                    snapshot = Some(collections_snapshot(&collections));
+                    cancelled = true;
+                }
+            }
         }
-        active.cancel.cancel();
-        cancelled = true;
+        (cancelled, snapshot, queued_waiters)
+    };
+    for waiter in queued_waiters {
+        let _ = waiter.send(Ok(cancelled_summary()));
+    }
+    if let Some(snapshot) = snapshot {
+        emit_collections_snapshot(app, &snapshot);
     }
     cancelled
 }
 
 #[tauri::command]
 async fn openats_cancel(
+    app: AppHandle,
     state: State<'_, OpenatsState>,
     job_id: Option<u64>,
 ) -> Result<bool, String> {
@@ -1168,7 +1256,7 @@ async fn openats_cancel(
     if let Some(job_id) = job_id {
         event.set("job_id", job_id);
     }
-    let cancelled = cancel_collections(state.inner(), job_id).await;
+    let cancelled = cancel_collections(&app, state.inner(), job_id).await;
     event.set("cancelled", cancelled).success().emit();
     Ok(cancelled)
 }
@@ -1352,7 +1440,7 @@ fn log_frontend_event(
 
 fn wait_for_active_collections(state: &OpenatsState) -> bool {
     match state.collections.try_lock() {
-        Ok(collections) => !collections.active.is_empty(),
+        Ok(collections) => collections.active.is_some() || !collections.queued.is_empty(),
         Err(_) => true,
     }
 }
@@ -1460,15 +1548,20 @@ pub fn run() {
             let app_handle = app_handle.clone();
             tauri::async_runtime::spawn(async move {
                 let mut shutdown_event = WideEvent::start("app_shutdown");
-                let active_count = {
+                let (active_count, queued_count) = {
                     let state = app_handle.state::<OpenatsState>();
                     let collections = state.collections.lock().await;
-                    collections.active.len() as u64
+                    (
+                        collections.active.is_some() as u64,
+                        collections.queued.len() as u64,
+                    )
                 };
-                shutdown_event.set("active_collections", active_count);
+                shutdown_event
+                    .set("active_collections", active_count)
+                    .set("queued_collections", queued_count);
                 {
                     let state = app_handle.state::<OpenatsState>();
-                    cancel_collections(&state, None).await;
+                    cancel_collections(&app_handle, state.inner(), None).await;
                 }
                 let deadline = Instant::now() + Duration::from_secs(10);
                 let mut timed_out = false;
@@ -1476,7 +1569,7 @@ pub fn run() {
                     let active = {
                         let state = app_handle.state::<OpenatsState>();
                         let collections = state.collections.lock().await;
-                        !collections.active.is_empty()
+                        collections.active.is_some()
                     };
                     if !active {
                         break;
@@ -1504,12 +1597,12 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    fn active_collection(id: u64, paused: bool) -> ActiveCollection {
+    fn queued_collection(id: u64, paused: bool) -> QueuedCollection {
         let pause = PauseControl::new();
         if paused {
             pause.pause();
         }
-        ActiveCollection {
+        QueuedCollection {
             id,
             key: format!("company:{id}"),
             kind: "company".to_string(),
@@ -1518,7 +1611,7 @@ mod tests {
             request: CollectionRequest::Company {
                 companies: vec![format!("company-{id}")],
             },
-            started: StdInstant::now(),
+            include_descriptions: true,
             cancel: CancellationToken::new(),
             pause,
             progress: Arc::new(StdMutex::new(PipelineProgress {
@@ -1537,11 +1630,23 @@ mod tests {
         }
     }
 
-    fn collections_with(active: Vec<ActiveCollection>) -> CollectionsState {
+    fn active_collection(id: u64, paused: bool) -> ActiveCollection {
+        ActiveCollection {
+            job: queued_collection(id, paused),
+            started: StdInstant::now(),
+        }
+    }
+
+    fn collections_with(
+        active: Option<ActiveCollection>,
+        queued: Vec<QueuedCollection>,
+    ) -> CollectionsState {
         CollectionsState {
             revision: 0,
             next_id: 3,
             active,
+            queued,
+            worker_running: false,
             waiters: HashMap::new(),
             last_finished: None,
             background_paused: Vec::new(),
@@ -1549,24 +1654,26 @@ mod tests {
     }
 
     #[test]
-    fn background_pause_then_resume_only_touches_running_jobs() {
-        let mut collections = collections_with(vec![
-            active_collection(1, false),
-            active_collection(2, true),
-        ]);
+    fn background_pause_then_resume_only_touches_the_active_job() {
+        let mut collections = collections_with(
+            Some(active_collection(1, false)),
+            vec![queued_collection(2, false)],
+        );
 
         let (paused_ids, updates) = pause_collections_for_background(&mut collections);
         assert_eq!(paused_ids, vec![1]);
         assert_eq!(updates.len(), 1);
-        assert!(collections.active[0].pause.is_paused());
-        assert!(collections.active[1].pause.is_paused());
+        let active = collections.active.as_ref().expect("active collection");
+        assert!(active.job.pause.is_paused());
+        assert!(!collections.queued[0].pause.is_paused());
         assert_eq!(collections.revision, 1);
 
         let resumed = resume_collections_from_background(&mut collections);
         assert_eq!(resumed.len(), 1);
         assert_eq!(resumed[0].job_id, Some(1));
-        assert!(!collections.active[0].pause.is_paused());
-        assert!(collections.active[1].pause.is_paused());
+        let active = collections.active.as_ref().expect("active collection");
+        assert!(!active.job.pause.is_paused());
+        assert!(!collections.queued[0].pause.is_paused());
         assert!(collections.background_paused.is_empty());
         assert_eq!(collections.revision, 2);
 
@@ -1578,16 +1685,58 @@ mod tests {
     fn background_pause_ignores_finished_and_already_paused_jobs() {
         let finished = active_collection(3, false);
         finished
+            .job
             .progress
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .done = true;
-        let mut collections = collections_with(vec![active_collection(2, true), finished]);
+        let mut collections = collections_with(Some(finished), Vec::new());
 
         let (paused_ids, updates) = pause_collections_for_background(&mut collections);
         assert!(paused_ids.is_empty());
         assert!(updates.is_empty());
         assert_eq!(collections.revision, 0);
         assert!(collections.background_paused.is_empty());
+
+        let paused = active_collection(2, true);
+        let mut collections = collections_with(Some(paused), Vec::new());
+        let (paused_ids, updates) = pause_collections_for_background(&mut collections);
+        assert!(paused_ids.is_empty());
+        assert!(updates.is_empty());
+    }
+
+    #[test]
+    fn collection_conflicts_include_running_and_queued_jobs() {
+        let collections = collections_with(
+            Some(active_collection(1, false)),
+            vec![queued_collection(2, false)],
+        );
+        let company_request = |id: u64| CollectionRequest::Company {
+            companies: vec![format!("company-{id}")],
+        };
+
+        let active = collection_conflict(&collections, "company:1", &company_request(1))
+            .expect("active conflict");
+        assert!(active.2);
+
+        let queued = collection_conflict(&collections, "company:2", &company_request(2))
+            .expect("queued conflict");
+        assert_eq!(queued.0, "company:2");
+        assert!(!queued.2);
+
+        assert!(collection_conflict(&collections, "company:3", &company_request(3)).is_none());
+    }
+
+    #[test]
+    fn snapshot_exposes_running_and_queued_jobs_separately() {
+        let collections = collections_with(
+            Some(active_collection(1, false)),
+            vec![queued_collection(2, false)],
+        );
+        let snapshot = collections_snapshot(&collections);
+        assert_eq!(snapshot.active.len(), 1);
+        assert_eq!(snapshot.active[0].job.id, 1);
+        assert_eq!(snapshot.queued.len(), 1);
+        assert_eq!(snapshot.queued[0].id, 2);
     }
 }

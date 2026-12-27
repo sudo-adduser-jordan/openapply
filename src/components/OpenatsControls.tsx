@@ -239,18 +239,27 @@ export function OpenatsControls({
     }
 
     const activeJobs = useMemo(() => collections?.active ?? [], [collections?.active])
-    const collectionActive = activeJobs.length > 0 || Boolean(progress && !progress.done)
+    const queuedJobs = useMemo(() => collections?.queued ?? [], [collections?.queued])
+    const collectionActive =
+        activeJobs.length > 0 || queuedJobs.length > 0 || Boolean(progress && !progress.done)
+    const runningActive = activeJobs.length > 0 || Boolean(progress && !progress.done)
     const paused =
         activeJobs.length > 0
             ? activeJobs.every((job) => job.paused)
             : Boolean(progress?.paused) && !progress?.done
 
     const activeKeys = useMemo(() => new Set(activeJobs.map((job) => job.key)), [activeJobs])
+    const queuedKeys = useMemo(() => new Set(queuedJobs.map((job) => job.key)), [queuedJobs])
     const allRunning = activeKeys.has('all')
+    const allQueued = queuedKeys.has('all')
     const companyKey = selectedCompany ? `company:${selectedCompany.value.toLowerCase()}` : null
     const companyRunning = companyKey ? activeKeys.has(companyKey) : false
+    const companyQueued = companyKey ? queuedKeys.has(companyKey) : false
+    const companyBusy = companyRunning || companyQueued
     const watchlistKey = selectedWatchlist ? `watchlist:${selectedWatchlist.id.toLowerCase()}` : null
     const watchlistRunning = watchlistKey ? activeKeys.has(watchlistKey) : false
+    const watchlistQueued = watchlistKey ? queuedKeys.has(watchlistKey) : false
+    const watchlistBusy = watchlistRunning || watchlistQueued
 
     async function togglePause() {
         setControlBusy(true)
@@ -278,11 +287,24 @@ export function OpenatsControls({
         }
     }
 
+    async function removeQueuedJob(jobId: number, label: string) {
+        setControlBusy(true)
+        setMessage(null)
+        try {
+            const cancelled = await cancelOpenatsCollection(jobId)
+            if (!cancelled) setMessage(`${label} is no longer queued.`)
+        } catch (error) {
+            setMessage(errorMessage(error))
+        } finally {
+            setControlBusy(false)
+        }
+    }
+
     async function startCollectionJob(kind: 'all' | 'company' | 'watchlist', targets: string[] = []) {
         setAdding(true)
         setMessage(null)
         try {
-            const snapshot = await startOpenatsCollection(kind, targets, { concurrent: false })
+            const snapshot = await startOpenatsCollection(kind, targets)
             applySnapshot(snapshot)
             if (kind === 'company') {
                 setCompanyQuery('')
@@ -328,15 +350,17 @@ export function OpenatsControls({
                 <div className='flex items-center gap-2'>
                     {collectionActive && (
                         <>
-                            <button
-                                type='button'
-                                disabled={controlBusy}
-                                onClick={togglePause}
-                                aria-label={paused ? 'Resume collection' : 'Pause collection'}
-                                className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
-                            >
-                                {paused ? 'Resume' : 'Pause'}
-                            </button>
+                            {runningActive && (
+                                <button
+                                    type='button'
+                                    disabled={controlBusy}
+                                    onClick={togglePause}
+                                    aria-label={paused ? 'Resume collection' : 'Pause collection'}
+                                    className='rounded-md border border-[var(--line-strong)] px-3 py-1.5 text-xs font-medium disabled:opacity-50'
+                                >
+                                    {paused ? 'Resume' : 'Pause'}
+                                </button>
+                            )}
                             <button
                                 type='button'
                                 disabled={controlBusy}
@@ -353,8 +377,14 @@ export function OpenatsControls({
             <div className='flex flex-wrap items-center gap-2'>
                 <button
                     type='button'
-                    disabled={allRunning || adding}
-                    title={allRunning ? 'All companies are already running' : undefined}
+                    disabled={allRunning || allQueued || adding}
+                    title={
+                        allRunning
+                            ? 'All companies are already running'
+                            : allQueued
+                              ? 'All companies are already queued'
+                              : undefined
+                    }
                     onClick={() => startCollectionJob('all')}
                     className='rounded-md bg-[var(--ink)] px-3 py-1.5 text-xs font-semibold text-[var(--bg)] disabled:opacity-50'
                 >
@@ -423,9 +453,15 @@ export function OpenatsControls({
                 </div>
                 <button
                     type='button'
-                    disabled={!selectedCompany || companyRunning || adding}
+                    disabled={!selectedCompany || companyBusy || adding}
                     aria-label='Collect company'
-                    title={companyRunning ? 'Company is already running' : undefined}
+                    title={
+                        companyRunning
+                            ? 'Company is already running'
+                            : companyQueued
+                              ? 'Company is already queued'
+                              : undefined
+                    }
                     onClick={() => {
                         if (!selectedCompany) return
                         startCollectionJob('company', [selectedCompany.value])
@@ -495,9 +531,15 @@ export function OpenatsControls({
                 </div>
                 <button
                     type='button'
-                    disabled={!selectedWatchlist || watchlistRunning || adding}
+                    disabled={!selectedWatchlist || watchlistBusy || adding}
                     aria-label='Collect watchlist'
-                    title={watchlistRunning ? 'Watchlist is already running' : undefined}
+                    title={
+                        watchlistRunning
+                            ? 'Watchlist is already running'
+                            : watchlistQueued
+                              ? 'Watchlist is already queued'
+                              : undefined
+                    }
                     onClick={() => {
                         if (!selectedWatchlist) return
                         startCollectionJob('watchlist', [selectedWatchlist.id])
@@ -532,14 +574,14 @@ export function OpenatsControls({
                 </button>
             </div>
 
-            {collectionActive && activeJobs.length === 0 && (
+            {activeJobs.length === 0 && progress && !progress.done && (
                 <CollectionProgress progress={progress} active={collectionActive} className='mt-4' />
             )}
             {activeJobs.length > 0 && (
                 <div className='mt-4 rounded-lg border border-[var(--line)] bg-[var(--paper-2)] p-4'>
                     <div className='flex flex-wrap items-center justify-between gap-2'>
-                        <h3 className='text-sm font-medium text-[var(--ink)]'>Running collections</h3>
-                        <span className='text-xs text-[var(--ink-mute)]'>{activeJobs.length} running</span>
+                        <h3 className='text-sm font-medium text-[var(--ink)]'>Running collection</h3>
+                        <span className='text-xs text-[var(--ink-mute)]'>1 running</span>
                     </div>
                     {activeJobs.map((job) => (
                         <div key={job.id} className='mt-3'>
@@ -556,6 +598,38 @@ export function OpenatsControls({
                             />
                         </div>
                     ))}
+                </div>
+            )}
+            {queuedJobs.length > 0 && (
+                <div className='mt-3 rounded-lg border border-[var(--line)] bg-[var(--paper-2)] p-4'>
+                    <div className='flex flex-wrap items-center justify-between gap-2'>
+                        <h3 className='text-sm font-medium text-[var(--ink)]'>Queued collections</h3>
+                        <span className='text-xs text-[var(--ink-mute)]'>{queuedJobs.length} queued</span>
+                    </div>
+                    <ol className='mt-2 space-y-1'>
+                        {queuedJobs.map((job, index) => (
+                            <li
+                                key={job.id}
+                                className='flex items-center justify-between gap-3 text-xs text-[var(--ink-soft)]'
+                            >
+                                <span className='min-w-0 truncate'>
+                                    <span className='mr-2 tabular-nums text-[var(--ink-mute)]'>
+                                        {index + 1}.
+                                    </span>
+                                    {job.label}
+                                </span>
+                                <button
+                                    type='button'
+                                    disabled={controlBusy}
+                                    onClick={() => removeQueuedJob(job.id, job.label)}
+                                    aria-label={`Remove ${job.label} from queue`}
+                                    className='min-h-11 shrink-0 rounded-md border border-[var(--line-strong)] px-2.5 text-[11px] font-medium disabled:opacity-50 sm:min-h-0 sm:py-1'
+                                >
+                                    Remove
+                                </button>
+                            </li>
+                        ))}
+                    </ol>
                 </div>
             )}
             {collections?.last_finished && (

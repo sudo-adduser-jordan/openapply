@@ -90,7 +90,7 @@ beforeEach(() => {
     backend.loadAts.mockResolvedValue([])
     backend.collectAll.mockResolvedValue(summary)
     backend.getOpenatsProgress.mockResolvedValue(null)
-    backend.getOpenatsCollections.mockResolvedValue({ revision: 0, active: [], last_finished: null })
+    backend.getOpenatsCollections.mockResolvedValue({ revision: 0, active: [], queued: [], last_finished: null })
     backend.pauseOpenatsCollection.mockResolvedValue(true)
     backend.resumeOpenatsCollection.mockResolvedValue(true)
     backend.cancelOpenatsCollection.mockResolvedValue(true)
@@ -126,7 +126,7 @@ describe('StartCollectionPage', () => {
         fireEvent.click(await screen.findByRole('button', { name: 'Start data collection' }))
 
         await waitFor(() => {
-            expect(backend.collectAll).toHaveBeenCalledWith({ concurrent: false, includeDescriptions: true })
+            expect(backend.collectAll).toHaveBeenCalledWith({ includeDescriptions: true })
         })
         expect(await screen.findByText('Engineer')).toBeInTheDocument()
         expect(screen.queryByRole('heading', { name: 'No jobs yet' })).not.toBeInTheDocument()

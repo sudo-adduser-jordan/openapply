@@ -206,6 +206,7 @@ export interface OpenatsFinishedCollection {
 export interface OpenatsCollectionsSnapshot {
     revision: number
     active: OpenatsActiveCollection[]
+    queued: OpenatsCollectionJob[]
     last_finished: OpenatsFinishedCollection | null
 }
 

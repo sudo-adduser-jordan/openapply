@@ -86,6 +86,7 @@ describe('CollectionStatusBar', () => {
         vi.mocked(getOpenatsCollections).mockResolvedValue({
             revision: 1,
             active: [allJob, watchlistJob],
+            queued: [],
             last_finished: null,
         })
         vi.mocked(pauseOpenatsCollection).mockResolvedValue(true)
@@ -120,6 +121,7 @@ describe('CollectionStatusBar', () => {
                     progress: { ...watchlistJob.progress, paused: true },
                 },
             ],
+            queued: [],
             last_finished: null,
         }
         await act(async () => {
@@ -163,6 +165,7 @@ describe('CollectionStatusBar', () => {
         vi.mocked(getOpenatsCollections).mockResolvedValue({
             revision: 0,
             active: [],
+            queued: [],
             last_finished: null,
         })
         vi.mocked(pauseOpenatsCollection).mockResolvedValue(true)

@@ -44,7 +44,7 @@ export async function loadAts(): Promise<SqliteTableRow[]> {
 }
 
 export async function collectAll(
-    options: { skip?: string[]; concurrent?: boolean; includeDescriptions?: boolean } = {},
+    options: { skip?: string[]; includeDescriptions?: boolean } = {},
 ): Promise<OpenatsPipelineSummary> {
     return invoke<OpenatsPipelineSummary>('openats_collect_all', options)
 }
@@ -64,7 +64,7 @@ export async function resumeOpenatsCollection(jobId?: number): Promise<boolean> 
 export async function startOpenatsCollection(
     kind: 'all' | 'company' | 'ats' | 'watchlist',
     targets: string[] = [],
-    options: { skip?: string[]; concurrent?: boolean; includeDescriptions?: boolean } = {},
+    options: { skip?: string[]; includeDescriptions?: boolean } = {},
 ): Promise<OpenatsCollectionsSnapshot> {
     return invoke<OpenatsCollectionsSnapshot>('openats_start_collection', {
         kind,

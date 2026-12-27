@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::Duration;
 
-use futures_util::stream::{self, StreamExt};
+use rand::seq::SliceRandom;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch, Mutex};
 use tokio_util::sync::CancellationToken;
@@ -17,7 +18,6 @@ use crate::models::{AtsType, Job};
 use crate::parquet_io::write_jobs_parquet;
 use crate::utils::normalize_job;
 
-pub const CONCURRENCY: usize = 8;
 pub const REQUEST_RATE: f64 = 4.0;
 pub const BATCH_SIZE: usize = 500;
 
@@ -196,13 +196,13 @@ pub async fn run_pipeline(
     items: Vec<JobToCollect>,
     db: &Database,
     parquet_dir: &PathBuf,
-    concurrent: bool,
     include_descriptions: bool,
     cancel: CancellationToken,
     pause: PauseControl,
     progress: Option<ProgressCallback>,
 ) -> Result<PipelineSummary> {
     let start = std::time::Instant::now();
+    let items = interleave_by_ats(items, &mut rand::thread_rng());
     let total = items.len();
     let limiters = Arc::new(Mutex::new(HashMap::new()));
     let browser = Arc::new(BrowserRuntime::new());
@@ -251,7 +251,6 @@ pub async fn run_pipeline(
     let mut jobs_collected = 0usize;
     let mut failures = 0usize;
     let mut cancelled = false;
-    let concurrency = if concurrent { CONCURRENCY } else { 1 };
     let report_pause = pause.clone();
     let report = |processed: usize,
                   jobs_collected: usize,
@@ -271,70 +270,28 @@ pub async fn run_pipeline(
         }
         emit_snapshot(&progress, &progress_state);
     };
-    if concurrent {
-        let mut stream = stream::iter(items.into_iter().map(|item| {
-            let limiters = limiters.clone();
-            let pause = pause.clone();
-            let cancel = cancel.clone();
-            let browser = browser.clone();
-            async move {
-                pause.wait_if_paused(&cancel).await;
-                if cancel.is_cancelled() {
-                    return (item, None);
-                }
-                let result = fetch_company(&item, &limiters, include_descriptions, &browser).await;
-                (item, Some(result))
-            }
-        }))
-        .buffer_unordered(concurrency);
-        while let Some((item, result)) = stream.next().await {
-            if cancel.is_cancelled() {
-                cancelled = true;
-                break;
-            }
-            let Some(result) = result else {
-                continue;
-            };
-            let mut error = None;
-            match result {
-                Ok(jobs) => {
-                    if !jobs.is_empty() {
-                        jobs_collected += jobs.len();
-                        let _ = sender.send(jobs).await;
-                    }
-                }
-                Err(fetch_error) => {
-                    failures += 1;
-                    error = Some(fetch_error.to_string());
-                }
-            }
-            processed += 1;
-            report(processed, jobs_collected, failures, &item, error);
+    for item in items {
+        pause.wait_if_paused(&cancel).await;
+        if cancel.is_cancelled() {
+            cancelled = true;
+            break;
         }
-    } else {
-        for item in items {
-            pause.wait_if_paused(&cancel).await;
-            if cancel.is_cancelled() {
-                cancelled = true;
-                break;
-            }
-            let result = fetch_company(&item, &limiters, include_descriptions, &browser).await;
-            let mut error = None;
-            match result {
-                Ok(jobs) => {
-                    if !jobs.is_empty() {
-                        jobs_collected += jobs.len();
-                        let _ = sender.send(jobs).await;
-                    }
-                }
-                Err(fetch_error) => {
-                    failures += 1;
-                    error = Some(fetch_error.to_string());
+        let result = fetch_company(&item, &limiters, include_descriptions, &browser).await;
+        let mut error = None;
+        match result {
+            Ok(jobs) => {
+                if !jobs.is_empty() {
+                    jobs_collected += jobs.len();
+                    let _ = sender.send(jobs).await;
                 }
             }
-            processed += 1;
-            report(processed, jobs_collected, failures, &item, error);
+            Err(fetch_error) => {
+                failures += 1;
+                error = Some(fetch_error.to_string());
+            }
         }
+        processed += 1;
+        report(processed, jobs_collected, failures, &item, error);
     }
     drop(sender);
     browser.shutdown().await;
@@ -367,6 +324,36 @@ pub async fn run_pipeline(
     })
 }
 
+fn interleave_by_ats<R: Rng + ?Sized>(items: Vec<JobToCollect>, rng: &mut R) -> Vec<JobToCollect> {
+    let items = deduplicate_items(items);
+    let mut groups: Vec<(AtsType, Vec<JobToCollect>)> = Vec::new();
+    for item in items {
+        if let Some((_, group)) = groups.iter_mut().find(|(ats, _)| *ats == item.ats) {
+            group.push(item);
+        } else {
+            groups.push((item.ats, vec![item]));
+        }
+    }
+    groups.shuffle(rng);
+    for (_, group) in &mut groups {
+        group.shuffle(rng);
+    }
+    let mut out = Vec::new();
+    loop {
+        let mut any = false;
+        for (_, group) in &mut groups {
+            if let Some(item) = group.pop() {
+                out.push(item);
+                any = true;
+            }
+        }
+        if !any {
+            break;
+        }
+    }
+    out
+}
+
 pub fn deduplicate_items(items: Vec<JobToCollect>) -> Vec<JobToCollect> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -386,6 +373,53 @@ pub fn deduplicate_items(items: Vec<JobToCollect>) -> Vec<JobToCollect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn company(ats: AtsType, slug: &str) -> JobToCollect {
+        JobToCollect {
+            ats,
+            slug: slug.to_string(),
+            name: slug.to_string(),
+            url: None,
+        }
+    }
+
+    #[test]
+    fn interleave_rotates_ats_groups_in_a_fixed_random_order() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+
+        let items = vec![
+            company(AtsType::Greenhouse, "g1"),
+            company(AtsType::Greenhouse, "g2"),
+            company(AtsType::Greenhouse, "g3"),
+            company(AtsType::Lever, "l1"),
+            company(AtsType::Lever, "l2"),
+            company(AtsType::Lever, "l3"),
+            company(AtsType::Ashby, "a1"),
+            company(AtsType::Ashby, "a2"),
+            company(AtsType::Ashby, "a3"),
+        ];
+        let ordered = interleave_by_ats(items, &mut StdRng::seed_from_u64(7));
+        assert_eq!(ordered.len(), 9);
+        let rounds: Vec<Vec<AtsType>> = ordered
+            .chunks(3)
+            .map(|round| round.iter().map(|item| item.ats).collect())
+            .collect();
+        let first = &rounds[0];
+        for round in &rounds {
+            let mut unique = round.clone();
+            unique.sort_by_key(|ats| ats.as_str());
+            unique.dedup();
+            assert_eq!(unique.len(), 3);
+            assert_eq!(round, first);
+        }
+        let mut slugs: Vec<&str> = ordered.iter().map(|item| item.slug.as_str()).collect();
+        slugs.sort_unstable();
+        assert_eq!(
+            slugs,
+            vec!["a1", "a2", "a3", "g1", "g2", "g3", "l1", "l2", "l3"]
+        );
+    }
 
     #[test]
     fn deduplicate_keeps_companies_sharing_a_slug() {
