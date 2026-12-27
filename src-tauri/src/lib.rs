@@ -168,24 +168,24 @@ async fn begin_mutation(state: &OpenatsState) -> Result<MutationGuard, String> {
     Ok(guard)
 }
 
-fn data_root(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?;
+const DATA_DIR: &str = "data";
+const LOG_DIR: &str = "logs";
+
+fn data_root() -> Result<PathBuf, String> {
+    let dir = PathBuf::from(DATA_DIR);
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     Ok(dir)
 }
 
-fn openats_db(app: &AppHandle) -> Result<Database, String> {
-    let root = data_root(app)?;
+fn openats_db() -> Result<Database, String> {
+    let root = data_root()?;
     let db = Database::new(root.join("openats.db"));
     db.initialize().map_err(|error| error.to_string())?;
     Ok(db)
 }
 
-fn parquet_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = data_root(app)?.join("parquet");
+fn parquet_dir() -> Result<PathBuf, String> {
+    let dir = data_root()?.join("parquet");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     Ok(dir)
 }
@@ -201,8 +201,8 @@ fn seed_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-async fn open_database(app: AppHandle) -> Result<Database, String> {
-    tauri::async_runtime::spawn_blocking(move || openats_db(&app))
+async fn open_database() -> Result<Database, String> {
+    tauri::async_runtime::spawn_blocking(openats_db)
         .await
         .map_err(|error| error.to_string())?
 }
@@ -239,16 +239,16 @@ fn seed_openats_blocking(db: &Database, force: bool) -> Result<(usize, usize, us
     Ok((companies, watchlists, ats))
 }
 
-async fn seed_openats(app: &AppHandle, force: bool) -> Result<(usize, usize, usize), String> {
+async fn seed_openats(force: bool) -> Result<(usize, usize, usize), String> {
     let _guard = seed_lock().lock().await;
-    let db = open_database(app.clone()).await?;
+    let db = open_database().await?;
     tauri::async_runtime::spawn_blocking(move || seed_openats_blocking(&db, force))
         .await
         .map_err(|error| error.to_string())?
 }
 
-async fn ensure_seeded(app: &AppHandle) -> Result<(), String> {
-    seed_openats(app, false).await.map(|_| ())
+async fn ensure_seeded() -> Result<(), String> {
+    seed_openats(false).await.map(|_| ())
 }
 
 fn job_to_marker(job: Job) -> JobMarker {
@@ -283,11 +283,11 @@ fn job_to_marker(job: Job) -> JobMarker {
 }
 
 #[tauri::command]
-async fn load_jobs(app: AppHandle) -> Result<Vec<JobMarker>, String> {
+async fn load_jobs() -> Result<Vec<JobMarker>, String> {
     let mut event = WideEvent::start("load_jobs");
     let result = async {
-        ensure_seeded(&app).await?;
-        let db = open_database(app.clone()).await?;
+        ensure_seeded().await?;
+        let db = open_database().await?;
         tauri::async_runtime::spawn_blocking(move || {
             let jobs = db.read_job_summaries().map_err(|error| error.to_string())?;
             Ok::<Vec<JobMarker>, String>(jobs.into_iter().map(job_to_marker).collect())
@@ -309,11 +309,11 @@ async fn load_jobs(app: AppHandle) -> Result<Vec<JobMarker>, String> {
 }
 
 #[tauri::command]
-async fn load_watchlists(app: AppHandle) -> Result<Vec<WatchlistCategory>, String> {
+async fn load_watchlists() -> Result<Vec<WatchlistCategory>, String> {
     let mut event = WideEvent::start("load_watchlists");
     let result = async {
-        ensure_seeded(&app).await?;
-        let db = open_database(app.clone()).await?;
+        ensure_seeded().await?;
+        let db = open_database().await?;
         tauri::async_runtime::spawn_blocking(move || {
             let rows = db
                 .read_watchlists(None)
@@ -361,11 +361,11 @@ async fn load_watchlists(app: AppHandle) -> Result<Vec<WatchlistCategory>, Strin
 }
 
 #[tauri::command]
-async fn load_companies(app: AppHandle) -> Result<Vec<HashMap<String, Option<String>>>, String> {
+async fn load_companies() -> Result<Vec<HashMap<String, Option<String>>>, String> {
     let mut event = WideEvent::start("load_companies");
     let result = async {
-        ensure_seeded(&app).await?;
-        let db = open_database(app.clone()).await?;
+        ensure_seeded().await?;
+        let db = open_database().await?;
         tauri::async_runtime::spawn_blocking(move || {
             db.read_tables("companies")
                 .map_err(|error| error.to_string())
@@ -387,11 +387,11 @@ async fn load_companies(app: AppHandle) -> Result<Vec<HashMap<String, Option<Str
 }
 
 #[tauri::command]
-async fn load_ats(app: AppHandle) -> Result<Vec<HashMap<String, Option<String>>>, String> {
+async fn load_ats() -> Result<Vec<HashMap<String, Option<String>>>, String> {
     let mut event = WideEvent::start("load_ats");
     let result = async {
-        ensure_seeded(&app).await?;
-        let db = open_database(app.clone()).await?;
+        ensure_seeded().await?;
+        let db = open_database().await?;
         tauri::async_runtime::spawn_blocking(move || {
             db.read_tables("ats").map_err(|error| error.to_string())
         })
@@ -726,8 +726,8 @@ async fn execute_collection_job(
     pause: PauseControl,
     progress_state: Arc<StdMutex<PipelineProgress>>,
 ) -> Result<PipelineSummary, String> {
-    let db = open_database(app.clone()).await?;
-    let parquet = parquet_dir(app)?;
+    let db = open_database().await?;
+    let parquet = parquet_dir()?;
     let app_handle = app.clone();
     let job_id = job.id;
     let progress: openats_core::pipeline::ProgressCallback = Arc::new(move |event| {
@@ -1281,7 +1281,6 @@ async fn openats_discover_verify(
 
 #[tauri::command]
 async fn openats_validate_jobs(
-    app: AppHandle,
     state: State<'_, OpenatsState>,
     workers: Option<usize>,
     dry_run: Option<bool>,
@@ -1292,7 +1291,7 @@ async fn openats_validate_jobs(
     event.set("workers", workers as u64).set("dry_run", dry_run);
     let result = async {
         let _guard = begin_mutation(state.inner()).await?;
-        let db = open_database(app).await?;
+        let db = open_database().await?;
         let client = tauri::async_runtime::spawn_blocking(HttpClient::new)
             .await
             .map_err(|error| error.to_string())?
@@ -1322,7 +1321,6 @@ async fn openats_validate_jobs(
 
 #[tauri::command]
 async fn openats_dump(
-    app: AppHandle,
     state: State<'_, OpenatsState>,
     kind: String,
     args: Option<Vec<String>>,
@@ -1331,8 +1329,8 @@ async fn openats_dump(
     event.set("kind", kind.clone());
     let result = async {
         let _guard = begin_mutation(state.inner()).await?;
-        let db = open_database(app.clone()).await?;
-        let parquet = parquet_dir(&app)?;
+        let db = open_database().await?;
+        let parquet = parquet_dir()?;
         let args = args.unwrap_or_default();
         event.set("args_count", args.len() as u64);
         tauri::async_runtime::spawn_blocking(move || {
@@ -1449,12 +1447,8 @@ fn wait_for_active_collections(state: &OpenatsState) -> bool {
 pub fn run() {
     let builder = tauri::Builder::default()
         .manage(OpenatsState::default())
-        .setup(|app| {
-            let log_dir = app
-                .path()
-                .app_data_dir()
-                .map(|dir| dir.join("logs"))
-                .unwrap_or_else(|_| std::env::temp_dir().join("openapply-logs"));
+        .setup(|_app| {
+            let log_dir = PathBuf::from(LOG_DIR);
             let mut base = Map::new();
             base.insert(
                 "app_version".to_string(),

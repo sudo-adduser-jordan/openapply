@@ -27,3 +27,6 @@ src-tauri/gen/apple/DerivedData/
 src-tauri/gen/apple/*.xcworkspace/xcuserdata/
 src-tauri/gen/apple/*.xcodeproj/xcuserdata/
 .task/
+logs/
+data/openats.db*
+data/parquet/

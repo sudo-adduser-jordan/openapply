@@ -18,6 +18,7 @@ All notable changes to OpenApply are documented in this file. The format follows
 - Structured wide-event logging.
 - Windows NSIS installer release workflow with checksum generation.
 - Taskfile automation, Dockerfile, and ESLint configuration.
+- Runtime data and logs stored locally under `./data` and `./logs`.
 
 ### Changed
 
