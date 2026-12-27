@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import type { WatchlistMeta, WatchlistItem, UseSavedCompaniesReturn } from '@/types'
+import { logError } from '@/lib/logger'
 
 const STORAGE_KEY = 'saved-companies'
 const ACTIVE_LIST_KEY = 'saved-companies-active-list'
@@ -50,7 +51,10 @@ function writeData(data: { lists: Record<string, WatchlistMeta>; items: Watchlis
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
     } catch (error) {
-        console.error('Error writing watchlist data to localStorage:', error)
+        logError('local_storage_write', error, {
+            operation: 'write_watchlist_data',
+            storage_key: STORAGE_KEY,
+        })
     }
 }
 
@@ -89,7 +93,10 @@ function clearAllSavedCompanies(): void {
     try {
         localStorage.removeItem(STORAGE_KEY)
     } catch (error) {
-        console.error('Error clearing saved companies from localStorage:', error)
+        logError('local_storage_write', error, {
+            operation: 'clear_watchlists',
+            storage_key: STORAGE_KEY,
+        })
     }
 }
 
@@ -112,7 +119,10 @@ function setActiveListId(id: string): void {
     try {
         localStorage.setItem(ACTIVE_LIST_KEY, id)
     } catch (error) {
-        console.error('Error setting active list:', error)
+        logError('local_storage_write', error, {
+            operation: 'set_active_list',
+            storage_key: ACTIVE_LIST_KEY,
+        })
     }
 }
 

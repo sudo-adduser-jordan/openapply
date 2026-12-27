@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { IS_STATIC_PARQUET } from '@/lib/data-source'
+import { logError } from '@/lib/logger'
 
 export function isExternalUrl(url: string): boolean {
     return /^https?:\/\//i.test(url)
@@ -14,7 +15,7 @@ export async function openExternalUrl(url: string): Promise<void> {
     try {
         await invoke('open_external', { url })
     } catch (error) {
-        console.error('Failed to open external link', error)
+        logError('open_external_failed', error, { operation: 'open_external' })
     }
 }
 

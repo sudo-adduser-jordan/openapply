@@ -201,13 +201,26 @@ where
     match fetch().await {
         Ok(bytes) => {
             if let Err(error) = write_cache(paths, &bytes, now).await {
-                eprintln!("[openapply] failed to update parquet cache: {error}");
+                openapply_logging::error_fields(
+                    "dataset_cache_write_failed",
+                    serde_json::json!({
+                        "operation": "write_cache",
+                        "error": error.to_string(),
+                    }),
+                );
             }
             Ok(bytes)
         }
         Err(error) => match cached {
             Some(bytes) => {
-                eprintln!("[openapply] dataset refresh failed, using stale cache: {error}");
+                openapply_logging::error_fields(
+                    "dataset_refresh_failed",
+                    serde_json::json!({
+                        "operation": "dataset_fetch",
+                        "outcome": "stale_cache",
+                        "error": error.to_string(),
+                    }),
+                );
                 Ok(bytes)
             }
             None => Err(error),

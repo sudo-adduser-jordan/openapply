@@ -67,10 +67,13 @@ pub fn require_browserbase_creds() -> Result<(String, String)> {
 }
 
 pub fn browserbase_warn_disabled(collector_name: &str) {
-    eprintln!(
-        "[openats] {collector_name}: browser required — set \
-         OPENATS_USE_BROWSERBASE=1 (with BROWSERBASE_API_KEY / \
-         BROWSERBASE_PROJECT_ID configured) to enable. Skipping."
+    openapply_logging::error_fields(
+        "collector_warning",
+        serde_json::json!({
+            "collector": collector_name,
+            "reason": "browserbase_disabled",
+            "message": "browser required; set OPENATS_USE_BROWSERBASE=1 with BROWSERBASE_API_KEY and BROWSERBASE_PROJECT_ID configured to enable; skipping",
+        }),
     );
 }
 
@@ -88,9 +91,13 @@ pub fn cloak_is_enabled() -> bool {
 }
 
 pub fn cloak_warn_disabled(collector_name: &str) {
-    eprintln!(
-        "[openats] {collector_name}: browser required — install cloakbrowser \
-         (`pip install openats-py[collectors]`) to enable. Skipping."
+    openapply_logging::error_fields(
+        "collector_warning",
+        serde_json::json!({
+            "collector": collector_name,
+            "reason": "cloakbrowser_disabled",
+            "message": "browser required; install cloakbrowser to enable; skipping",
+        }),
     );
 }
 
@@ -119,7 +126,14 @@ pub fn evomi_proxy_from_env() -> Option<(String, String, String, String)> {
     let rest = raw.replace("http://", "").replace("https://", "");
     let parts: Vec<&str> = rest.split(':').collect();
     if parts.len() != 4 {
-        eprintln!("[openats] PROXY env var doesn't match host:port:user:pass shape; ignoring.");
+        openapply_logging::error_fields(
+            "config_warning",
+            serde_json::json!({
+                "operation": "proxy_parse",
+                "reason": "invalid_shape",
+                "message": "PROXY env var does not match host:port:user:pass shape; ignoring",
+            }),
+        );
         return None;
     }
     Some((

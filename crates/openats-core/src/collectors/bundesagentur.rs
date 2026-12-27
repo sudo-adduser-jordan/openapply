@@ -125,8 +125,14 @@ impl BundesagenturCollector {
             let first = match self.fetch_page(run, &probe_params).await {
                 Ok(value) => value,
                 Err(PageError::Exhausted(error)) => {
-                    eprintln!(
-                        "Bundesagentur probe failed for params={base:?} depth={depth} — subtree skipped, output will undercount: {error}"
+                    openapply_logging::error_fields(
+                        "collector_warning",
+                        serde_json::json!({
+                            "collector": "bundesagentur",
+                            "operation": "probe",
+                            "depth": depth,
+                            "error": error.to_string(),
+                        }),
                     );
                     return Ok(());
                 }
@@ -238,8 +244,15 @@ impl BundesagenturCollector {
                     self.absorb(run, payload.get("stellenangebote")).await;
                 }
                 Err(PageError::Exhausted(error)) => {
-                    eprintln!(
-                        "Bundesagentur page {page}/{page_count} failed for params={base:?} — page skipped (~{PAGE_SIZE} jobs lost): {error}"
+                    openapply_logging::error_fields(
+                        "collector_warning",
+                        serde_json::json!({
+                            "collector": "bundesagentur",
+                            "operation": "page_fetch",
+                            "page": page,
+                            "page_count": page_count,
+                            "error": error.to_string(),
+                        }),
                     );
                 }
                 Err(PageError::Fatal(error)) => return Err(AppError::collector(error)),

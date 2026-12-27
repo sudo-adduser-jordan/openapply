@@ -400,7 +400,14 @@ where
     let results = join_all(futures).await;
     for result in results {
         if let Err(error) = result {
-            eprintln!("EURES {label} subtask failed: {error}");
+            openapply_logging::error_fields(
+                "collector_warning",
+                serde_json::json!({
+                    "collector": "eures",
+                    "operation": label,
+                    "error": error.to_string(),
+                }),
+            );
         }
     }
 }

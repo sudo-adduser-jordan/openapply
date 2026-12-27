@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 futures-util = "0.3"
 openapply-core = { path = "../crates/openapply-core" }
+openapply-logging = { path = "../crates/openapply-logging" }
 openats-core = { path = "../crates/openats-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

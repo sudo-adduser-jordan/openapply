@@ -555,21 +555,39 @@ async fn fetch_via_browserbase_optional(base: &str) -> Result<Vec<Job>> {
         .map(|value| !value.is_empty())
         .unwrap_or(false)
     {
-        eprintln!(
-            "Avature {base}: 406-blocked and OPENATS_DISABLE_BROWSERBASE is set; skipping tenant."
+        openapply_logging::error_fields(
+            "collector_warning",
+            serde_json::json!({
+                "collector": "avature",
+                "base": base,
+                "reason": "browserbase_disabled",
+                "message": "406-blocked and OPENATS_DISABLE_BROWSERBASE is set; skipping tenant",
+            }),
         );
         return Ok(Vec::new());
     }
     let api_key = std::env::var("BROWSERBASE_API_KEY").unwrap_or_default();
     let project_id = std::env::var("BROWSERBASE_PROJECT_ID").unwrap_or_default();
     if api_key.is_empty() || project_id.is_empty() {
-        eprintln!(
-            "Avature {base}: 406-blocked. Set BROWSERBASE_API_KEY and BROWSERBASE_PROJECT_ID to enable the fallback path; skipping tenant for now."
+        openapply_logging::error_fields(
+            "collector_warning",
+            serde_json::json!({
+                "collector": "avature",
+                "base": base,
+                "reason": "browserbase_missing_credentials",
+                "message": "406-blocked; BROWSERBASE_API_KEY and BROWSERBASE_PROJECT_ID are not configured; skipping tenant",
+            }),
         );
         return Ok(Vec::new());
     }
-    eprintln!(
-        "Avature {base}: 406-blocked and no browser session is available in this build; skipping tenant for now."
+    openapply_logging::error_fields(
+        "collector_warning",
+        serde_json::json!({
+            "collector": "avature",
+            "base": base,
+            "reason": "browser_session_unavailable",
+            "message": "406-blocked and no browser session is available; skipping tenant",
+        }),
     );
     Ok(Vec::new())
 }

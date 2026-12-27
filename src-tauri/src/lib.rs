@@ -3,10 +3,11 @@ use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant as StdInstant};
 
 use futures_util::FutureExt;
 use openapply_core::models::{JobMarker, WatchlistCategory, WatchlistCompany};
+use openapply_logging::{LoggerConfig, WideEvent};
 use openats_core::database::Database;
 use openats_core::error::AppError;
 use openats_core::http::HttpClient;
@@ -15,6 +16,7 @@ use openats_core::operations;
 use openats_core::pipeline::{PauseControl, PipelineProgress, PipelineSummary};
 use openats_core::validate::{validate_job_urls, ValidationSummary};
 use serde::Serialize;
+use serde_json::{Map, Value};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{oneshot, Mutex};
@@ -54,6 +56,7 @@ struct ActiveCollection {
     targets: Vec<String>,
     label: String,
     request: CollectionRequest,
+    started: StdInstant,
     cancel: CancellationToken,
     pause: PauseControl,
     progress: Arc<StdMutex<PipelineProgress>>,
@@ -268,75 +271,131 @@ fn job_to_marker(job: Job) -> JobMarker {
 
 #[tauri::command]
 async fn load_jobs(app: AppHandle) -> Result<Vec<JobMarker>, String> {
-    ensure_seeded(&app).await?;
-    let db = open_database(app).await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let jobs = db.read_job_summaries().map_err(|error| error.to_string())?;
-        Ok::<Vec<JobMarker>, String>(jobs.into_iter().map(job_to_marker).collect())
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    let mut event = WideEvent::start("load_jobs");
+    let result = async {
+        ensure_seeded(&app).await?;
+        let db = open_database(app.clone()).await?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let jobs = db.read_job_summaries().map_err(|error| error.to_string())?;
+            Ok::<Vec<JobMarker>, String>(jobs.into_iter().map(job_to_marker).collect())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    .await;
+    match &result {
+        Ok(jobs) => {
+            event.set("rows", jobs.len() as u64).success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
 }
 
 #[tauri::command]
 async fn load_watchlists(app: AppHandle) -> Result<Vec<WatchlistCategory>, String> {
-    ensure_seeded(&app).await?;
-    let db = open_database(app).await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let rows = db
-            .read_watchlists(None)
-            .map_err(|error| error.to_string())?;
-        let mut by_source: BTreeMap<String, Vec<WatchlistCompany>> = BTreeMap::new();
-        for row in rows {
-            let source = row.get("watchlist").cloned().unwrap_or_default();
-            by_source.entry(source).or_default().push(WatchlistCompany {
-                name: row.get("company_name").cloned().unwrap_or_default(),
-                slug: row.get("company_slug").cloned().unwrap_or_default(),
-                ats: row.get("ats").cloned().unwrap_or_default(),
-            });
+    let mut event = WideEvent::start("load_watchlists");
+    let result = async {
+        ensure_seeded(&app).await?;
+        let db = open_database(app.clone()).await?;
+        tauri::async_runtime::spawn_blocking(move || {
+            let rows = db
+                .read_watchlists(None)
+                .map_err(|error| error.to_string())?;
+            let mut by_source: BTreeMap<String, Vec<WatchlistCompany>> = BTreeMap::new();
+            for row in rows {
+                let source = row.get("watchlist").cloned().unwrap_or_default();
+                by_source.entry(source).or_default().push(WatchlistCompany {
+                    name: row.get("company_name").cloned().unwrap_or_default(),
+                    slug: row.get("company_slug").cloned().unwrap_or_default(),
+                    ats: row.get("ats").cloned().unwrap_or_default(),
+                });
+            }
+            let categories = by_source
+                .into_iter()
+                .filter(|(_, companies)| !companies.is_empty())
+                .map(|(id, companies)| {
+                    let total_jobs = companies.len();
+                    WatchlistCategory {
+                        description: format!("{id} companies"),
+                        source: format!("watchlists/{id}.parquet"),
+                        name: id.clone(),
+                        id,
+                        companies,
+                        total_jobs,
+                    }
+                })
+                .collect();
+            Ok::<Vec<WatchlistCategory>, String>(categories)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    .await;
+    match &result {
+        Ok(categories) => {
+            event.set("rows", categories.len() as u64).success();
         }
-        let categories = by_source
-            .into_iter()
-            .filter(|(_, companies)| !companies.is_empty())
-            .map(|(id, companies)| {
-                let total_jobs = companies.len();
-                WatchlistCategory {
-                    description: format!("{id} companies"),
-                    source: format!("watchlists/{id}.parquet"),
-                    name: id.clone(),
-                    id,
-                    companies,
-                    total_jobs,
-                }
-            })
-            .collect();
-        Ok::<Vec<WatchlistCategory>, String>(categories)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
 }
 
 #[tauri::command]
 async fn load_companies(app: AppHandle) -> Result<Vec<HashMap<String, Option<String>>>, String> {
-    ensure_seeded(&app).await?;
-    let db = open_database(app).await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        db.read_tables("companies")
-            .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    let mut event = WideEvent::start("load_companies");
+    let result = async {
+        ensure_seeded(&app).await?;
+        let db = open_database(app.clone()).await?;
+        tauri::async_runtime::spawn_blocking(move || {
+            db.read_tables("companies")
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    .await;
+    match &result {
+        Ok(rows) => {
+            event.set("rows", rows.len() as u64).success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
 }
 
 #[tauri::command]
 async fn load_ats(app: AppHandle) -> Result<Vec<HashMap<String, Option<String>>>, String> {
-    ensure_seeded(&app).await?;
-    let db = open_database(app).await?;
-    tauri::async_runtime::spawn_blocking(move || {
-        db.read_tables("ats").map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    let mut event = WideEvent::start("load_ats");
+    let result = async {
+        ensure_seeded(&app).await?;
+        let db = open_database(app.clone()).await?;
+        tauri::async_runtime::spawn_blocking(move || {
+            db.read_tables("ats").map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    .await;
+    match &result {
+        Ok(rows) => {
+            event.set("rows", rows.len() as u64).success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
 }
 
 fn emit_progress(app: &AppHandle, progress: PipelineProgress) {
@@ -567,6 +626,7 @@ async fn start_collection(
             targets: targets.clone(),
             label: label.clone(),
             request: request.clone(),
+            started: StdInstant::now(),
             cancel: cancel.clone(),
             pause: pause.clone(),
             progress: progress.clone(),
@@ -695,6 +755,33 @@ async fn finish_collection(
             return;
         };
         let active = state.active.remove(index);
+        let mut event = WideEvent::start_at("collection_job", active.started);
+        event
+            .set("job_id", active.id)
+            .set("key", active.key.clone())
+            .set("kind", active.kind.clone())
+            .set("targets_count", active.targets.len() as u64);
+        match &result {
+            Ok(summary) => {
+                let status = if summary.cancelled {
+                    "cancelled"
+                } else {
+                    "completed"
+                };
+                event
+                    .set("status", status)
+                    .set("total_companies", summary.total_companies as u64)
+                    .set("total_jobs", summary.total_jobs as u64)
+                    .set("jobs_persisted", summary.jobs_persisted as u64)
+                    .set("failures", summary.failures as u64)
+                    .set("cancelled", summary.cancelled)
+                    .success();
+            }
+            Err(error) => {
+                event.set("status", "failed").error(error);
+            }
+        }
+        event.emit();
         let finished = match &result {
             Ok(summary) => FinishedCollectionSnapshot {
                 id: active.id,
@@ -764,16 +851,40 @@ async fn openats_collect_all(
     concurrent: Option<bool>,
     include_descriptions: Option<bool>,
 ) -> Result<PipelineSummary, String> {
-    start_and_wait(
+    let skip_values = skip.unwrap_or_default();
+    let concurrent = concurrent.unwrap_or(false);
+    let include_descriptions = include_descriptions.unwrap_or(true);
+    let mut event = WideEvent::start("openats_collect_all");
+    event
+        .set("skip_count", skip_values.len() as u64)
+        .set("concurrent", concurrent)
+        .set("include_descriptions", include_descriptions);
+    let result = start_and_wait(
         &app,
         state.inner(),
         "all",
         Vec::new(),
-        skip.unwrap_or_default(),
-        concurrent.unwrap_or(false),
-        include_descriptions.unwrap_or(true),
+        skip_values,
+        concurrent,
+        include_descriptions,
     )
-    .await
+    .await;
+    match &result {
+        Ok(summary) => {
+            event
+                .set("total_companies", summary.total_companies as u64)
+                .set("total_jobs", summary.total_jobs as u64)
+                .set("jobs_persisted", summary.jobs_persisted as u64)
+                .set("failures", summary.failures as u64)
+                .set("cancelled", summary.cancelled)
+                .success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
 }
 
 #[tauri::command]
@@ -786,26 +897,58 @@ async fn openats_start_collection(
     concurrent: Option<bool>,
     include_descriptions: Option<bool>,
 ) -> Result<CollectionsSnapshot, String> {
-    let (snapshot, _) = start_collection(
-        &app,
-        state.inner(),
-        &kind,
-        targets.unwrap_or_default(),
-        skip.unwrap_or_default(),
-        concurrent.unwrap_or(false),
-        include_descriptions.unwrap_or(true),
-        false,
-    )
-    .await?;
-    Ok(snapshot)
+    let targets = targets.unwrap_or_default();
+    let skip = skip.unwrap_or_default();
+    let concurrent = concurrent.unwrap_or(false);
+    let include_descriptions = include_descriptions.unwrap_or(true);
+    let mut event = WideEvent::start("openats_start_collection");
+    event
+        .set("kind", kind.clone())
+        .set("targets_count", targets.len() as u64)
+        .set("skip_count", skip.len() as u64)
+        .set("concurrent", concurrent)
+        .set("include_descriptions", include_descriptions);
+    let result = async {
+        let (snapshot, _) = start_collection(
+            &app,
+            state.inner(),
+            &kind,
+            targets,
+            skip,
+            concurrent,
+            include_descriptions,
+            false,
+        )
+        .await?;
+        Ok::<CollectionsSnapshot, String>(snapshot)
+    }
+    .await;
+    match &result {
+        Ok(snapshot) => {
+            event
+                .set("active_count", snapshot.active.len() as u64)
+                .success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
 }
 
 #[tauri::command]
 async fn openats_collections(
     state: State<'_, OpenatsState>,
 ) -> Result<CollectionsSnapshot, String> {
+    let mut event = WideEvent::start("openats_collections");
     let guard = state.collections.lock().await;
-    Ok(collections_snapshot(&guard))
+    let snapshot = collections_snapshot(&guard);
+    event
+        .set("active_count", snapshot.active.len() as u64)
+        .success()
+        .emit();
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -863,7 +1006,21 @@ async fn openats_pause(
     state: State<'_, OpenatsState>,
     job_id: Option<u64>,
 ) -> Result<bool, String> {
-    set_collections_paused(app, state.inner(), job_id, true).await
+    let mut event = WideEvent::start("openats_pause");
+    if let Some(job_id) = job_id {
+        event.set("job_id", job_id);
+    }
+    let result = set_collections_paused(app, state.inner(), job_id, true).await;
+    match &result {
+        Ok(changed) => {
+            event.set("changed", *changed).success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
 }
 
 #[tauri::command]
@@ -872,7 +1029,21 @@ async fn openats_resume(
     state: State<'_, OpenatsState>,
     job_id: Option<u64>,
 ) -> Result<bool, String> {
-    set_collections_paused(app, state.inner(), job_id, false).await
+    let mut event = WideEvent::start("openats_resume");
+    if let Some(job_id) = job_id {
+        event.set("job_id", job_id);
+    }
+    let result = set_collections_paused(app, state.inner(), job_id, false).await;
+    match &result {
+        Ok(changed) => {
+            event.set("changed", *changed).success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
 }
 
 async fn cancel_collections(state: &OpenatsState, job_id: Option<u64>) -> bool {
@@ -893,7 +1064,13 @@ async fn openats_cancel(
     state: State<'_, OpenatsState>,
     job_id: Option<u64>,
 ) -> Result<bool, String> {
-    Ok(cancel_collections(state.inner(), job_id).await)
+    let mut event = WideEvent::start("openats_cancel");
+    if let Some(job_id) = job_id {
+        event.set("job_id", job_id);
+    }
+    let cancelled = cancel_collections(state.inner(), job_id).await;
+    event.set("cancelled", cancelled).success().emit();
+    Ok(cancelled)
 }
 
 #[tauri::command]
@@ -901,7 +1078,17 @@ async fn openats_discover_verify(
     offline: Option<bool>,
     verbose: Option<bool>,
 ) -> operations::DiscoverVerifySummary {
-    operations::discover_verify(offline.unwrap_or(false), verbose.unwrap_or(false)).await
+    let offline = offline.unwrap_or(false);
+    let verbose = verbose.unwrap_or(false);
+    let mut event = WideEvent::start("openats_discover_verify");
+    event.set("offline", offline).set("verbose", verbose);
+    let result = operations::discover_verify(offline, verbose).await;
+    event
+        .set("unreachable_count", result.unreachable.len() as u64)
+        .set("report_length", result.report.len() as u64)
+        .success()
+        .emit();
+    result
 }
 
 #[tauri::command]
@@ -911,20 +1098,38 @@ async fn openats_validate_jobs(
     workers: Option<usize>,
     dry_run: Option<bool>,
 ) -> Result<ValidationSummary, String> {
-    let _guard = begin_mutation(state.inner()).await?;
-    let db = open_database(app).await?;
-    let client = tauri::async_runtime::spawn_blocking(HttpClient::new)
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
-    validate_job_urls(
-        &db,
-        workers.unwrap_or(16).clamp(1, 64),
-        dry_run.unwrap_or(false),
-        &client,
-    )
-    .await
-    .map_err(|error| error.to_string())
+    let workers = workers.unwrap_or(16).clamp(1, 64);
+    let dry_run = dry_run.unwrap_or(false);
+    let mut event = WideEvent::start("openats_validate_jobs");
+    event.set("workers", workers as u64).set("dry_run", dry_run);
+    let result = async {
+        let _guard = begin_mutation(state.inner()).await?;
+        let db = open_database(app).await?;
+        let client = tauri::async_runtime::spawn_blocking(HttpClient::new)
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())?;
+        validate_job_urls(&db, workers, dry_run, &client)
+            .await
+            .map_err(|error| error.to_string())
+    }
+    .await;
+    match &result {
+        Ok(summary) => {
+            event
+                .set("passed", summary.passed as u64)
+                .set("failed", summary.failed as u64)
+                .set("skipped", summary.skipped as u64)
+                .set("total", summary.total as u64)
+                .set("removed", summary.removed as u64)
+                .success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
 }
 
 #[tauri::command]
@@ -934,53 +1139,115 @@ async fn openats_dump(
     kind: String,
     args: Option<Vec<String>>,
 ) -> Result<operations::DumpSummary, String> {
-    let _guard = begin_mutation(state.inner()).await?;
-    let db = open_database(app.clone()).await?;
-    let parquet = parquet_dir(&app)?;
-    let args = args.unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || {
-        let result = match kind.as_str() {
-            "recent" => operations::dump_recent(&db, &parquet),
-            "ats" => operations::dump_ats(
-                &db,
-                &parquet,
-                if args.is_empty() {
-                    None
-                } else {
-                    Some(args.as_slice())
-                },
-            ),
-            "company" => operations::dump_company(
-                &db,
-                &parquet,
-                if args.is_empty() {
-                    None
-                } else {
-                    Some(args.as_slice())
-                },
-            ),
-            "companies-table" => operations::dump_companies_table(&db, &parquet),
-            "watchlist-table" => operations::dump_watchlist_table(&db, &parquet),
-            "watchlist" => {
-                operations::dump_watchlist(&db, &parquet, args.first().map(String::as_str))
-            }
-            _ => Err(AppError::InvalidInput(format!("unknown dump kind: {kind}"))),
-        };
-        result.map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    let mut event = WideEvent::start("openats_dump");
+    event.set("kind", kind.clone());
+    let result = async {
+        let _guard = begin_mutation(state.inner()).await?;
+        let db = open_database(app.clone()).await?;
+        let parquet = parquet_dir(&app)?;
+        let args = args.unwrap_or_default();
+        event.set("args_count", args.len() as u64);
+        tauri::async_runtime::spawn_blocking(move || {
+            let result = match kind.as_str() {
+                "recent" => operations::dump_recent(&db, &parquet),
+                "ats" => operations::dump_ats(
+                    &db,
+                    &parquet,
+                    if args.is_empty() {
+                        None
+                    } else {
+                        Some(args.as_slice())
+                    },
+                ),
+                "company" => operations::dump_company(
+                    &db,
+                    &parquet,
+                    if args.is_empty() {
+                        None
+                    } else {
+                        Some(args.as_slice())
+                    },
+                ),
+                "companies-table" => operations::dump_companies_table(&db, &parquet),
+                "watchlist-table" => operations::dump_watchlist_table(&db, &parquet),
+                "watchlist" => {
+                    operations::dump_watchlist(&db, &parquet, args.first().map(String::as_str))
+                }
+                _ => Err(AppError::InvalidInput(format!("unknown dump kind: {kind}"))),
+            };
+            result.map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    .await;
+    match &result {
+        Ok(summary) => {
+            event.set("rows", summary.rows as u64).success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
+    }
+    event.emit();
+    result
 }
 
 #[tauri::command]
 fn open_external(app: AppHandle, url: String) -> Result<(), String> {
-    let parsed = url::Url::parse(&url).map_err(|error| format!("invalid URL: {error}"))?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("only http and https URLs can be opened externally".to_string());
+    let mut event = WideEvent::start("open_external");
+    let result = (|| {
+        let parsed = url::Url::parse(&url).map_err(|error| format!("invalid URL: {error}"))?;
+        event
+            .set("scheme", parsed.scheme())
+            .set("host", parsed.host_str().unwrap_or(""));
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err("only http and https URLs can be opened externally".to_string());
+        }
+        app.opener()
+            .open_url(parsed.as_str(), None::<&str>)
+            .map_err(|error| error.to_string())
+    })();
+    match &result {
+        Ok(()) => {
+            event.success();
+        }
+        Err(error) => {
+            event.error(error);
+        }
     }
-    app.opener()
-        .open_url(parsed.as_str(), None::<&str>)
-        .map_err(|error| error.to_string())
+    event.emit();
+    result
+}
+
+#[tauri::command]
+fn log_frontend_event(
+    event: String,
+    outcome: Option<String>,
+    fields: Option<Map<String, Value>>,
+) -> Result<(), String> {
+    if event.is_empty()
+        || event.len() > 100
+        || !event.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
+        })
+    {
+        return Err("invalid log event name".to_string());
+    }
+    let mut fields = fields.unwrap_or_default();
+    if serde_json::to_string(&fields)
+        .map(|serialized| serialized.len() > 65536)
+        .unwrap_or(true)
+    {
+        return Err("log event fields are too large".to_string());
+    }
+    fields.insert("source".to_string(), Value::String("frontend".to_string()));
+    let outcome = match outcome.as_deref() {
+        Some("error") => "error",
+        _ => "success",
+    };
+    openapply_logging::emit_event(&event, outcome, fields);
+    Ok(())
 }
 
 fn wait_for_active_collections(state: &OpenatsState) -> bool {
@@ -994,10 +1261,54 @@ fn wait_for_active_collections(state: &OpenatsState) -> bool {
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(OpenatsState::default())
+        .setup(|app| {
+            let log_dir = app
+                .path()
+                .app_data_dir()
+                .map(|dir| dir.join("logs"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("openapply-logs"));
+            let mut base = Map::new();
+            base.insert(
+                "app_version".to_string(),
+                Value::String(env!("CARGO_PKG_VERSION").to_string()),
+            );
+            base.insert(
+                "commit_hash".to_string(),
+                Value::String(env!("OPENAPPLY_COMMIT").to_string()),
+            );
+            base.insert(
+                "platform".to_string(),
+                Value::String(std::env::consts::OS.to_string()),
+            );
+            base.insert(
+                "arch".to_string(),
+                Value::String(std::env::consts::ARCH.to_string()),
+            );
+            base.insert(
+                "service".to_string(),
+                Value::String("openapply".to_string()),
+            );
+            openapply_logging::init(
+                LoggerConfig {
+                    log_dir,
+                    max_bytes: 5 * 1024 * 1024,
+                    max_files: 3,
+                    mirror_stderr: cfg!(debug_assertions),
+                },
+                base,
+            );
+            let mut event = WideEvent::start("app_started");
+            event.success().emit();
+            Ok(())
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let mut event = WideEvent::start("single_instance_focus");
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
+                event.success().emit();
+            } else {
+                event.error("main window not found");
             }
         }))
         .plugin(
@@ -1020,7 +1331,8 @@ pub fn run() {
             openats_discover_verify,
             openats_validate_jobs,
             openats_dump,
-            open_external
+            open_external,
+            log_frontend_event
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenApply");
@@ -1036,27 +1348,45 @@ pub fn run() {
                 return;
             }
             if !wait_for_active_collections(&state) {
+                WideEvent::start("app_exit").success().emit();
                 return;
             }
             api.prevent_exit();
             let app_handle = app_handle.clone();
             tauri::async_runtime::spawn(async move {
+                let mut shutdown_event = WideEvent::start("app_shutdown");
+                let active_count = {
+                    let state = app_handle.state::<OpenatsState>();
+                    let collections = state.collections.lock().await;
+                    collections.active.len() as u64
+                };
+                shutdown_event.set("active_collections", active_count);
                 {
                     let state = app_handle.state::<OpenatsState>();
                     cancel_collections(&state, None).await;
                 }
                 let deadline = Instant::now() + Duration::from_secs(10);
+                let mut timed_out = false;
                 loop {
                     let active = {
                         let state = app_handle.state::<OpenatsState>();
                         let collections = state.collections.lock().await;
                         !collections.active.is_empty()
                     };
-                    if !active || Instant::now() >= deadline {
+                    if !active {
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        timed_out = true;
                         break;
                     }
                     sleep(Duration::from_millis(50)).await;
                 }
+                shutdown_event.set("timed_out", timed_out).success().emit();
+                WideEvent::start("app_exit")
+                    .set("timed_out", timed_out)
+                    .success()
+                    .emit();
                 app_handle.exit(0);
             });
         }

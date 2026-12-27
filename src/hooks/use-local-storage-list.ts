@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { logError } from '@/lib/logger'
 
 function readList<T>(storageKey: string, validate: (item: unknown) => item is T): T[] {
     if (typeof window === 'undefined') return []
@@ -41,7 +42,11 @@ export function useLocalStorageList<T extends { ats_id: string }>(storageKey: st
                 localStorage.setItem(storageKey, JSON.stringify(Array.from(map.values())))
                 refresh()
             } catch (error) {
-                console.error(`Error saving to ${storageKey}:`, error)
+                logError('local_storage_write', error, {
+                    operation: 'save',
+                    storage_key: storageKey,
+                    item_id: item.ats_id,
+                })
             }
         },
         [storageKey, validate, refresh],
@@ -56,7 +61,11 @@ export function useLocalStorageList<T extends { ats_id: string }>(storageKey: st
                 localStorage.setItem(storageKey, JSON.stringify(filtered))
                 refresh()
             } catch (error) {
-                console.error(`Error removing from ${storageKey}:`, error)
+                logError('local_storage_write', error, {
+                    operation: 'remove',
+                    storage_key: storageKey,
+                    item_id: atsId,
+                })
             }
         },
         [storageKey, validate, refresh],
@@ -68,7 +77,10 @@ export function useLocalStorageList<T extends { ats_id: string }>(storageKey: st
             localStorage.removeItem(storageKey)
             refresh()
         } catch (error) {
-            console.error(`Error clearing ${storageKey}:`, error)
+            logError('local_storage_write', error, {
+                operation: 'clear',
+                storage_key: storageKey,
+            })
         }
     }, [storageKey, refresh])
 

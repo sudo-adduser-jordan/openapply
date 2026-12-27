@@ -2953,6 +2953,7 @@ version = "0.2.0"
 dependencies = [
  "futures-util",
  "openapply-core",
+ "openapply-logging",
  "openats-core",
  "serde",
  "serde_json",
@@ -2972,6 +2973,7 @@ dependencies = [
  "arrow",
  "bytes",
  "futures-util",
+ "openapply-logging",
  "parquet",
  "reqwest",
  "serde",
@@ -2979,6 +2981,15 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.24",
  "tokio",
+]
+
+[[package]]
+name = "openapply-logging"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2991,6 +3002,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "html-escape",
+ "openapply-logging",
  "parquet",
  "quick-xml",
  "rand 0.8.8",

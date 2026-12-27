@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { listen } from '@tauri-apps/api/event'
 import { loadAts, loadCompanies, loadJobs, loadWatchlists } from '@/lib/backend'
 import { IS_STATIC_PARQUET } from '@/lib/data-source'
+import { logError } from '@/lib/logger'
 import type { JobMarker, OpenatsProgress, SqliteTableRow, WatchlistCategory } from '@/types'
 import { selectRecentJobs } from '@/utils/jobs'
 
@@ -27,7 +28,7 @@ function errorMessage(error: unknown): string {
     return 'Failed to load data'
 }
 
-function useResource<T>(loader: () => Promise<T>): Resource<T> {
+function useResource<T>(loader: () => Promise<T>, resource: string): Resource<T> {
     const [attempt, setAttempt] = useState(0)
     const [state, setState] = useState<{ data: T | null; loading: boolean; error: string | null }>({
         data: null,
@@ -42,7 +43,10 @@ function useResource<T>(loader: () => Promise<T>): Resource<T> {
                 if (!cancelled) setState({ data, loading: false, error: null })
             })
             .catch((error: unknown) => {
-                if (!cancelled) setState((previous) => ({ ...previous, loading: false, error: errorMessage(error) }))
+                if (!cancelled) {
+                    logError('data_load_failed', error, { operation: 'load_resource', resource })
+                    setState((previous) => ({ ...previous, loading: false, error: errorMessage(error) }))
+                }
             })
         return () => {
             cancelled = true
@@ -64,10 +68,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const watchlistsLoader = useCallback(() => loadWatchlists(), [])
     const companiesLoader = useCallback(() => loadCompanies(), [])
     const atsLoader = useCallback(() => loadAts(), [])
-    const jobs = useResource(jobsLoader)
-    const watchlists = useResource(watchlistsLoader)
-    const companies = useResource(companiesLoader)
-    const ats = useResource(atsLoader)
+    const jobs = useResource(jobsLoader, 'jobs')
+    const watchlists = useResource(watchlistsLoader, 'watchlists')
+    const companies = useResource(companiesLoader, 'companies')
+    const ats = useResource(atsLoader, 'ats')
 
     const jobsLoadingRef = useRef(jobs.loading)
     jobsLoadingRef.current = jobs.loading

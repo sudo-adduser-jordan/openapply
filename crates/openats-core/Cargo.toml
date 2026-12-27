@@ -13,6 +13,7 @@ bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 futures-util = "0.3"
 html-escape = "0.2"
+openapply-logging = { path = "../openapply-logging" }
 parquet = "60.2"
 quick-xml = "0.42"
 rand = "0.8"

@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 import { useLocalStorageList } from '@/hooks/use-local-storage-list'
 import type { Applied, UseAppliedReturn } from '@/types'
+import { logError } from '@/lib/logger'
 
 const STORAGE_KEY = 'applied'
 
@@ -33,7 +34,10 @@ function writeItems(items: Applied[]): void {
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(items))
     } catch (error) {
-        console.error('Error writing applied jobs:', error)
+        logError('local_storage_write', error, {
+            operation: 'write_applied',
+            storage_key: STORAGE_KEY,
+        })
     }
 }
 
