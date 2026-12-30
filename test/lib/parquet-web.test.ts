@@ -15,6 +15,7 @@ describe('parquet-web row conversion', () => {
                 is_remote: true,
                 salary_min: 100000,
                 salary_max: 150000,
+                fetched_at: '2026-01-01T01:00:00Z',
             },
         ])
 
@@ -27,6 +28,7 @@ describe('parquet-web row conversion', () => {
             is_remote: true,
             salary_min: 100000,
             salary_max: 150000,
+            fetched_at: '2026-01-01T01:00:00Z',
         })
     })
 

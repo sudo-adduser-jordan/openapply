@@ -63,6 +63,7 @@
     --c-emerald: #34d399;
     --c-amber: #f59e0b;
     --c-violet: #a78bfa;
+    --c-rose: #fb7185;
     --radius-pill: 999px;
     --hover-bg: color-mix(in oklab, var(--fg) 8%, transparent);
     /* Height of the sticky PageHeader — used to offset fixed overlays (e.g. the job sheet). */

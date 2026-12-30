@@ -755,7 +755,7 @@ fn read_job_summaries(connection: &Connection, table: &str) -> Result<Vec<Job>> 
          is_remote, salary_currency, salary_period, salary_summary, salary_min, salary_max, \
          employment_type, department, requisition_id, posted_at, team, apply_url, commitment, \
          workplace_type, locations, lat, lon, experience, application_deadline, \
-         source_created_at, source_updated_at, company_website FROM \"{table}\""
+         source_created_at, source_updated_at, company_website, fetched_at FROM \"{table}\""
     );
     let mut statement = connection.prepare(&sql)?;
     let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<Job> {
@@ -785,7 +785,7 @@ fn read_job_summaries(connection: &Connection, table: &str) -> Result<Vec<Job>> 
             requisition_id: row.get(17)?,
             description: None,
             posted_at: row.get(18)?,
-            fetched_at: None,
+            fetched_at: row.get(31)?,
             language: None,
             raw: None,
             team: row.get(19)?,

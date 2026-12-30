@@ -19,6 +19,8 @@ pub struct JobMarker {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub posted_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ats_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub global_id: Option<String>,

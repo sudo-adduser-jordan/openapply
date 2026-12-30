@@ -150,6 +150,7 @@ fn database_roundtrip_and_parquet_export() {
     assert_eq!(summaries[0].global_id, job.global_id);
     assert_eq!(summaries[0].description, None);
     assert_eq!(summaries[0].raw, None);
+    assert_eq!(summaries[0].fetched_at, job.fetched_at);
     assert_eq!(summaries[0].team.as_deref(), Some("Platform"));
     assert_eq!(
         summaries[0].locations,
@@ -186,6 +187,7 @@ fn database_roundtrip_and_parquet_export() {
     assert_eq!(parsed[0].team.as_deref(), Some("Platform"));
     assert_eq!(parsed[0].lon, Some(13.405));
     assert_eq!(parsed[0].experience.as_deref(), Some("3"));
+    assert_eq!(parsed[0].fetched_at, job.fetched_at);
     assert_eq!(
         parsed[0].source_updated_at.as_deref(),
         Some("2026-12-02T00:00:00Z")

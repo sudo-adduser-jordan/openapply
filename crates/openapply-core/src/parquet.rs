@@ -83,6 +83,7 @@ const JOB_COLUMNS: &[&str] = &[
     "region",
     "lat",
     "lon",
+    "fetched_at",
 ];
 
 const SLOT_URL: usize = 0;
@@ -110,6 +111,7 @@ const SLOT_COUNTRY_ISO: usize = 21;
 const SLOT_REGION: usize = 22;
 const SLOT_LAT: usize = 23;
 const SLOT_LON: usize = 24;
+const SLOT_FETCHED_AT: usize = 25;
 
 pub fn parse_jobs(data: &[u8]) -> Result<Vec<JobMarker>, AppError> {
     let batches = read_batches(data)?;
@@ -154,6 +156,7 @@ pub fn parse_jobs(data: &[u8]) -> Result<Vec<JobMarker>, AppError> {
                 region: optional_text(get(SLOT_REGION)),
                 lat: to_number(get(SLOT_LAT)),
                 lon: to_number(get(SLOT_LON)),
+                fetched_at: optional_text(get(SLOT_FETCHED_AT)),
             });
         }
     }

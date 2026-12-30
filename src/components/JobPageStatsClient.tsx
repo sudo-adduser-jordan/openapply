@@ -1,6 +1,7 @@
 'use client'
 
 import { IS_STATIC_PARQUET } from '@/lib/data-source'
+import { FreshnessDot } from './FreshnessDot'
 import { TimeAgo } from './TimeAgo'
 
 interface JobPageStatsClientProps {
@@ -48,7 +49,14 @@ export function JobPageStatsClient({ stats }: JobPageStatsClientProps) {
                 </>
             )}
             <span className='mx-2 align-middle'>·</span>
-            Updated {stats.updated_at ? <TimeAgo iso={stats.updated_at} /> : 'recently'}
+            <FreshnessDot iso={stats.updated_at} className='mr-1 size-1.5 align-middle' />
+            {stats.updated_at ? (
+                <>
+                    Updated <TimeAgo iso={stats.updated_at} />
+                </>
+            ) : (
+                'No data'
+            )}
         </>
     )
 }

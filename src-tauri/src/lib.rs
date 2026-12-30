@@ -264,6 +264,7 @@ fn job_to_marker(job: Job) -> JobMarker {
         salary_summary: job.salary_summary,
         experience: None,
         posted_at: job.posted_at,
+        fetched_at: job.fetched_at,
         ats_type: Some(job.ats_type.as_str().to_string()),
         global_id: Some(job.global_id),
         is_remote: job.is_remote,

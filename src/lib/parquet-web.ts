@@ -85,6 +85,7 @@ export function rowsToJobs(rows: ParquetRow[]): JobMarker[] {
             salary_summary: toNullableString(row.salary_summary),
             experience: toNullableString(row.experience),
             posted_at: toNullableString(row.posted_at),
+            fetched_at: toNullableString(row.fetched_at),
             ats_type: toNullableString(row.ats_type),
             global_id: toNullableString(row.global_id),
             is_remote: toBool(row.is_remote),

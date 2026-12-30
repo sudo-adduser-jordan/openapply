@@ -32,12 +32,18 @@ export function computeManifestStats(
         return !isNaN(d) && d >= twentyFourHoursAgo
     }).length
 
+    const latestFetchedAt = jobs.reduce((latest, job) => {
+        if (!job.fetched_at) return latest
+        const fetched = Date.parse(job.fetched_at)
+        return Number.isNaN(fetched) ? latest : Math.max(latest, fetched)
+    }, Number.NEGATIVE_INFINITY)
+
     return {
         total_jobs: jobs.length,
         total_companies: companies ? companies.length : companySet.size,
         ats_count: ats ? ats.length : atsSet.size,
         jobs_24h,
-        updated_at: new Date().toISOString(),
+        updated_at: Number.isFinite(latestFetchedAt) ? new Date(latestFetchedAt).toISOString() : undefined,
     }
 }
 
@@ -78,7 +84,7 @@ export interface Manifest {
     stats: ManifestStats & { schema_columns: string[]; schema_version: string }
     version: string
     generated_at: string
-    updated_at: string
+    updated_at?: string
 }
 
 export function computeManifest(
@@ -163,7 +169,7 @@ export function computeManifest(
         stats: { ...stats, schema_columns: [], schema_version: '1' },
         version: '2.0',
         generated_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        updated_at: stats.updated_at,
     }
 }
 

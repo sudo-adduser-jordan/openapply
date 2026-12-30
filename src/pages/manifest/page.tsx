@@ -2,6 +2,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { Footer } from '@/components/Footer'
 import { ManifestAtsCard } from '@/components/ManifestAtsCard'
 import { ManifestFilterableGrid } from '@/components/ManifestFilterableGrid'
+import { FreshnessDot } from '@/components/FreshnessDot'
 import { TimeAgo } from '@/components/TimeAgo'
 import { ManifestGate } from '@/components/DataGate'
 import { OpenatsControls } from '@/components/OpenatsControls'
@@ -52,19 +53,17 @@ function StatItem({ label, value, color, idx }: { label: string; value: string; 
     )
 }
 
-function UpdatedStatItem({ iso, idx }: { iso: string; idx: number }) {
-    const d = new Date(iso)
-    const formattedDate = d.toISOString().slice(0, 10)
+function UpdatedStatItem({ iso, idx }: { iso?: string; idx: number }) {
+    const d = iso ? new Date(iso) : null
+    const formattedDate = d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : null
     return (
         <div className={`relative bg-[var(--paper)] px-5 py-4 border-[var(--line)] ${borderClasses[idx]}`}>
             <dt className='inline-flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-[var(--muted)]'>
-                <span aria-hidden='true' className='inline-block h-1 w-1 rounded-full' style={{ background: 'var(--c-violet)' }} />
+                <FreshnessDot iso={iso} className='h-1 w-1' />
                 updated
             </dt>
-            <dd className='mt-1 text-xl'>
-                <TimeAgo iso={iso} />
-            </dd>
-            <dd className='text-xs text-[var(--muted)]'>{formattedDate}</dd>
+            <dd className='mt-1 text-xl'>{iso ? <TimeAgo iso={iso} /> : 'No data'}</dd>
+            {formattedDate && <dd className='text-xs text-[var(--muted)]'>{formattedDate}</dd>}
         </div>
     )
 }
