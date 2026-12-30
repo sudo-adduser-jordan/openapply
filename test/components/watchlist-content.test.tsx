@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { WatchlistContent } from '@/components/WatchlistContent'
 import type { JobMarker } from '@/types'
 
@@ -40,8 +40,14 @@ vi.mock('@/hooks/use-saved-companies', () => ({
 
 beforeEach(() => {
     vi.clearAllMocks()
+    localStorage.clear()
     mockItemsForList.mockReturnValue([])
 })
+
+function LocationDisplay() {
+    const location = useLocation()
+    return <div data-testid='location'>{`${location.pathname}${location.search}`}</div>
+}
 
 const defaultProps = {
     jobs: [] as JobMarker[],
@@ -218,5 +224,60 @@ describe('WatchlistContent', () => {
 
         fireEvent.click(screen.getByText('Dreams'))
         expect(mockSetActiveListId).toHaveBeenCalledWith('list1')
+    })
+
+    it('renders Saved and Applications default tabs with counts', () => {
+        localStorage.setItem('saved', JSON.stringify([{ ats_id: 'g1', name: 'Engineer', company: 'Google' }]))
+        localStorage.setItem(
+            'applied',
+            JSON.stringify([{ ats_id: 'g1', name: 'Engineer', company: 'Google', applied_at: null }]),
+        )
+        render(
+            <MemoryRouter>
+                <WatchlistContent {...defaultProps} />
+            </MemoryRouter>,
+        )
+
+        expect(screen.getByRole('button', { name: 'Saved 1' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Applications 1' })).toBeInTheDocument()
+    })
+
+    it('switches to Saved and Applications views and syncs the tab query', () => {
+        render(
+            <MemoryRouter initialEntries={['/watchlist']}>
+                <WatchlistContent {...defaultProps} />
+                <LocationDisplay />
+            </MemoryRouter>,
+        )
+
+        fireEvent.click(screen.getByRole('button', { name: 'Saved 0' }))
+        expect(screen.getByText('No saved jobs yet')).toBeInTheDocument()
+        expect(screen.queryByLabelText('Search companies across all watchlists')).not.toBeInTheDocument()
+        expect(screen.getByTestId('location')).toHaveTextContent('/watchlist?tab=saved')
+
+        fireEvent.click(screen.getByRole('button', { name: 'Applications 0' }))
+        expect(screen.getByText('No applied jobs yet')).toBeInTheDocument()
+        expect(screen.getByTestId('location')).toHaveTextContent('/watchlist?tab=applications')
+
+        fireEvent.click(screen.getByRole('button', { name: /Default/ }))
+        expect(screen.getByLabelText('Search companies across all watchlists')).toBeInTheDocument()
+        expect(screen.getByTestId('location')).toHaveTextContent('/watchlist')
+    })
+
+    it('opens the saved view from a tab query and returns on list selection', () => {
+        render(
+            <MemoryRouter initialEntries={['/watchlist?tab=saved']}>
+                <WatchlistContent {...defaultProps} />
+                <LocationDisplay />
+            </MemoryRouter>,
+        )
+
+        expect(screen.getByText('No saved jobs yet')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Saved 0' })).toHaveAttribute('aria-pressed', 'true')
+
+        fireEvent.click(screen.getByText('Default'))
+        expect(mockSetActiveListId).toHaveBeenCalledWith('default')
+        expect(screen.getByLabelText('Search companies across all watchlists')).toBeInTheDocument()
+        expect(screen.getByTestId('location')).toHaveTextContent('/watchlist')
     })
 })

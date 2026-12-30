@@ -5,6 +5,12 @@ import { ClearAllConfirm } from '@/components/ClearAllConfirm'
 import { ListNameInput } from '@/components/ListNameInput'
 import { Link } from 'react-router'
 import { useSavedCompanies } from '@/hooks/use-saved-companies'
+import { useSaved } from '@/hooks/use-saved'
+import { useApplied } from '@/hooks/use-applied'
+import { useQueryState } from '@/lib/query-state'
+import { SavedJobsList } from '@/components/SavedJobsList'
+import { AppliedJobsList } from '@/components/AppliedJobsList'
+import { DefaultWatchlistTab } from '@/components/DefaultWatchlistTab'
 import type { JobMarker, WatchlistItem } from '@/types'
 import type { WatchlistCategory } from '@/types'
 import { Building, Checkmark, XIcon, PlusIcon, SearchIcon } from './icons'
@@ -62,6 +68,10 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
 
     const [searchQuery, setSearchQuery] = useState('')
     const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null)
+    const [tabParam, setTabParam] = useQueryState('tab', { defaultValue: '', clearOnDefault: true })
+    const { savedIds } = useSaved()
+    const { appliedIds } = useApplied()
+    const activeJobView = tabParam === 'saved' ? 'saved' : tabParam === 'applications' ? 'applications' : null
 
     const activeItems = useMemo(() => itemsForList(activeListId), [itemsForList, activeListId])
 
@@ -103,7 +113,8 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
         setActiveListId(id)
         setNewListName('')
         setCreating(false)
-    }, [newListName, createList, setActiveListId])
+        setTabParam(null)
+    }, [newListName, createList, setActiveListId, setTabParam])
 
     const handleStartRename = useCallback((list: { id: string; name: string }) => {
         setRenamingListId(list.id)
@@ -130,6 +141,29 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
         <div className='space-y-4'>
             {/* List tabs */}
             <div className='flex items-center gap-2 overflow-x-auto pb-1 scrollbar-thin'>
+                <DefaultWatchlistTab
+                    label='Saved'
+                    count={savedIds.length}
+                    isActive={activeJobView === 'saved'}
+                    onSelect={() => {
+                        setTabParam('saved')
+                        setActiveCategoryId(null)
+                        setSearchQuery('')
+                    }}
+                />
+                <DefaultWatchlistTab
+                    label='Applications'
+                    count={appliedIds.length}
+                    isActive={activeJobView === 'applications'}
+                    onSelect={() => {
+                        setTabParam('applications')
+                        setActiveCategoryId(null)
+                        setSearchQuery('')
+                    }}
+                />
+
+                <div className='mx-1.5 h-5 w-px bg-[var(--line)] shrink-0' aria-hidden='true' />
+
                 {watchlists.map((list) => {
                     const count = itemsForList(list.id).length
                     const isActive = list.id === activeListId && !activeCategoryId
@@ -153,6 +187,7 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
                             onSelect={() => {
                                 setActiveListId(list.id)
                                 setActiveCategoryId(null)
+                                setTabParam(null)
                             }}
                             onStartRename={() => handleStartRename(list)}
                             showDelete={showDelete}
@@ -176,6 +211,7 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
                             onSelect={() => {
                                 setActiveCategoryId(activeCategoryId === cat.id ? null : cat.id)
                                 if (activeCategoryId !== cat.id) setSearchQuery('')
+                                setTabParam(null)
                             }}
                         />
                     ))}
@@ -221,6 +257,7 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
                         onClick={() => {
                             setCreating(true)
                             setNewListName('')
+                            setTabParam(null)
                         }}
                         className='inline-flex items-center gap-1 rounded-md border border-dashed border-[var(--line)] px-3 py-1 text-[12px] text-[var(--ink-mute)] hover:text-[var(--ink)] hover:border-[var(--ink-soft)] transition-colors shrink-0'
                     >
@@ -230,72 +267,82 @@ export function WatchlistContent({ jobs: allJobs, watchlistCategories: categorie
                 )}
             </div>
 
-            {/* Search */}
-            <div className='relative'>
-                <SearchIcon
-                    className='absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ink-mute)] pointer-events-none'
-                    width={14}
-                    height={14}
-                />
-                <input
-                    type='search'
-                    aria-label='Search companies across all watchlists'
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder='Search companies across all watchlists…'
-                    className='w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] py-2.5 pl-9 pr-3 text-[13px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-mute)] transition-colors focus:border-blue-400/50 max-sm:py-1.5 max-sm:text-[12px]'
-                />
-            </div>
-
-            {/* Stats line */}
-            {!activeCategory && hasContent && (
-                <div className='flex items-center justify-between'>
-                    <div className='text-[13px] text-[var(--ink-mute)]'>
-                        {activeItems.length} compan{activeItems.length === 1 ? 'y' : 'ies'} in{' '}
-                        <span className='font-medium text-[var(--ink)]'>{activeList?.name ?? 'Default'}</span>
-                    </div>
-                    <ClearAllConfirm message='Clear all companies from all lists?' onClear={clearAll} />
-                </div>
-            )}
-
-            {/* Content */}
-            {isLoading ? (
-                <LoadingSkeleton />
-            ) : !hasContent ? (
-                <div className='flex flex-col items-center justify-center py-16 px-6 text-center'>
-                    <div className='w-16 h-16 rounded-full bg-[var(--paper-3)] border border-[var(--line)] flex items-center justify-center mb-4'>
-                        <Building width={32} height={32} className='text-[var(--ink-mute)]' />
-                    </div>
-                    <h2 className='text-[18px] text-[var(--ink)] font-medium mb-2'>
-                        {searchQuery ? 'No matching companies' : 'No companies in this list'}
-                    </h2>
-                    <p className='text-[14px] text-[var(--ink-mute)] mb-6 max-w-sm'>
-                        {activeCategory
-                            ? 'Browse another watchlist above or search across all lists'
-                            : watchlists.length > 1
-                              ? 'Switch to another list or add companies from the map or companies page'
-                              : 'Start watching companies to track their job openings here'}
-                    </p>
-                    <div className='flex gap-3'>
-                        <Link
-                            to='/companies'
-                            className='inline-flex items-center gap-2 px-4 py-2 bg-[var(--paper-3)] text-[var(--ink)] rounded-md border border-[var(--line)] text-[13px] font-medium no-underline transition-[border-color,background-color] duration-200 hover:bg-[var(--hover-bg)]'
-                        >
-                            Browse Companies
-                        </Link>
-                    </div>
-                </div>
+            {activeJobView === 'saved' ? (
+                <SavedJobsList jobs={allJobs} />
+            ) : activeJobView === 'applications' ? (
+                <AppliedJobsList jobs={allJobs} />
             ) : (
-                <div className='grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2'>
-                    {(activeCategory ? activeFilteredCompanies : activeItems).map((entry: { name: string } | WatchlistItem) => (
-                        <WatchlistCompanyCard
-                            key={entry.name}
-                            name={entry.name}
-                            allJobs={allJobs}
-                            activeCategory={Boolean(activeCategory)}
+                <>
+                    {/* Search */}
+                    <div className='relative'>
+                        <SearchIcon
+                            className='absolute left-3 top-1/2 -translate-y-1/2 text-[var(--ink-mute)] pointer-events-none'
+                            width={14}
+                            height={14}
                         />
-                    ))}
-                </div>
+                        <input
+                            type='search'
+                            aria-label='Search companies across all watchlists'
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder='Search companies across all watchlists…'
+                            className='w-full rounded-xl border border-[var(--line)] bg-[var(--bg)] py-2.5 pl-9 pr-3 text-[13px] text-[var(--ink)] outline-none placeholder:text-[var(--ink-mute)] transition-colors focus:border-blue-400/50 max-sm:py-1.5 max-sm:text-[12px]'
+                        />
+                    </div>
+
+                    {/* Stats line */}
+                    {!activeCategory && hasContent && (
+                        <div className='flex items-center justify-between'>
+                            <div className='text-[13px] text-[var(--ink-mute)]'>
+                                {activeItems.length} compan{activeItems.length === 1 ? 'y' : 'ies'} in{' '}
+                                <span className='font-medium text-[var(--ink)]'>{activeList?.name ?? 'Default'}</span>
+                            </div>
+                            <ClearAllConfirm message='Clear all companies from all lists?' onClear={clearAll} />
+                        </div>
+                    )}
+
+                    {/* Content */}
+                    {isLoading ? (
+                        <LoadingSkeleton />
+                    ) : !hasContent ? (
+                        <div className='flex flex-col items-center justify-center py-16 px-6 text-center'>
+                            <div className='w-16 h-16 rounded-full bg-[var(--paper-3)] border border-[var(--line)] flex items-center justify-center mb-4'>
+                                <Building width={32} height={32} className='text-[var(--ink-mute)]' />
+                            </div>
+                            <h2 className='text-[18px] text-[var(--ink)] font-medium mb-2'>
+                                {searchQuery ? 'No matching companies' : 'No companies in this list'}
+                            </h2>
+                            <p className='text-[14px] text-[var(--ink-mute)] mb-6 max-w-sm'>
+                                {activeCategory
+                                    ? 'Browse another watchlist above or search across all lists'
+                                    : watchlists.length > 1
+                                      ? 'Switch to another list or add companies from the map or companies page'
+                                      : 'Start watching companies to track their job openings here'}
+                            </p>
+                            <div className='flex gap-3'>
+                                <Link
+                                    to='/companies'
+                                    className='inline-flex items-center gap-2 px-4 py-2 bg-[var(--paper-3)] text-[var(--ink)] rounded-md border border-[var(--line)] text-[13px] font-medium no-underline transition-[border-color,background-color] duration-200 hover:bg-[var(--hover-bg)]'
+                                >
+                                    Browse Companies
+                                </Link>
+                            </div>
+                        </div>
+                    ) : (
+                        <div className='grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2'>
+                            {(activeCategory ? activeFilteredCompanies : activeItems).map(
+                                (entry: { name: string } | WatchlistItem) => (
+                                    <WatchlistCompanyCard
+                                        key={entry.name}
+                                        name={entry.name}
+                                        allJobs={allJobs}
+                                        activeCategory={Boolean(activeCategory)}
+                                    />
+                                ),
+                            )}
+                        </div>
+                    )}
+                </>
             )}
         </div>
     )

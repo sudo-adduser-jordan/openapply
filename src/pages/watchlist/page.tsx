@@ -14,7 +14,7 @@ export default function WatchlistPage() {
                         <div className='mb-6'>
                             <h1 className='text-3xl font-semibold tracking-tight md:text-4xl'>Watchlists</h1>
                             <p className='mt-1 text-[14px] text-[var(--ink-mute)]'>
-                                Companies you&apos;re tracking — browse their latest openings
+                                Saved jobs, applications, and companies you&apos;re tracking
                             </p>
                         </div>
 

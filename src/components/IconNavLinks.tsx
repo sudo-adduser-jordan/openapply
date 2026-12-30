@@ -1,5 +1,5 @@
 import { Link } from 'react-router'
-import { Checkmark, Bookmark, Database } from './icons'
+import { Database } from './icons'
 
 const SITE = {
     name: 'OpenApply',
@@ -40,22 +40,6 @@ const NAV_ITEMS: NavItem[] = [
         href: '/watchlist',
         internal: true,
         hoverClass: 'hover:bg-[color:var(--violet-tint)] hover:text-[color:var(--violet-deep)]',
-    },
-    {
-        label: 'Applications',
-        href: '/applied',
-        internal: true,
-        icon: Checkmark,
-        iconClass: 'text-[color:var(--emerald)] transition-colors group-hover:text-[color:var(--emerald-deep)]',
-        hoverClass: 'hover:bg-[color:var(--emerald-tint)] hover:text-[color:var(--emerald-deep)]',
-    },
-    {
-        label: 'Saved',
-        href: '/saved',
-        internal: true,
-        icon: Bookmark,
-        iconClass: 'text-[color:var(--brand)] transition-colors group-hover:text-[color:var(--brand-deep)]',
-        hoverClass: 'hover:bg-[color:var(--brand-tint)] hover:text-[color:var(--brand-deep)]',
     },
 ]
 

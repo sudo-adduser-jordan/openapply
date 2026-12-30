@@ -1,6 +1,13 @@
 import { useState, useEffect, useCallback } from 'react'
 import { logError } from '@/lib/logger'
 
+const STORAGE_CHANGE_EVENT = 'openapply:local-storage-change'
+
+function notifyStorageChange(storageKey: string): void {
+    if (typeof window === 'undefined') return
+    window.dispatchEvent(new CustomEvent(STORAGE_CHANGE_EVENT, { detail: storageKey }))
+}
+
 function readList<T>(storageKey: string, validate: (item: unknown) => item is T): T[] {
     if (typeof window === 'undefined') return []
     try {
@@ -27,8 +34,15 @@ export function useLocalStorageList<T extends { ats_id: string }>(storageKey: st
         const handleStorageChange = (e: StorageEvent) => {
             if (e.key === storageKey) refresh()
         }
+        const handleLocalChange = (e: Event) => {
+            if ((e as CustomEvent<string>).detail === storageKey) refresh()
+        }
         window.addEventListener('storage', handleStorageChange)
-        return () => window.removeEventListener('storage', handleStorageChange)
+        window.addEventListener(STORAGE_CHANGE_EVENT, handleLocalChange)
+        return () => {
+            window.removeEventListener('storage', handleStorageChange)
+            window.removeEventListener(STORAGE_CHANGE_EVENT, handleLocalChange)
+        }
     }, [storageKey, refresh])
 
     const saveOne = useCallback(
@@ -40,6 +54,7 @@ export function useLocalStorageList<T extends { ats_id: string }>(storageKey: st
                 map.set(item.ats_id, item)
                 localStorage.setItem(storageKey, JSON.stringify(Array.from(map.values())))
                 refresh()
+                notifyStorageChange(storageKey)
             } catch (error) {
                 logError('local_storage_write', error, {
                     operation: 'save',
@@ -59,6 +74,7 @@ export function useLocalStorageList<T extends { ats_id: string }>(storageKey: st
                 const filtered = current.filter((job) => job.ats_id !== atsId)
                 localStorage.setItem(storageKey, JSON.stringify(filtered))
                 refresh()
+                notifyStorageChange(storageKey)
             } catch (error) {
                 logError('local_storage_write', error, {
                     operation: 'remove',
@@ -75,6 +91,7 @@ export function useLocalStorageList<T extends { ats_id: string }>(storageKey: st
         try {
             localStorage.removeItem(storageKey)
             refresh()
+            notifyStorageChange(storageKey)
         } catch (error) {
             logError('local_storage_write', error, {
                 operation: 'clear',
