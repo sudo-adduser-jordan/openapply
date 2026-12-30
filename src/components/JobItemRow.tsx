@@ -15,16 +15,10 @@ interface JobItemRowProps {
     pageSize: number
     hideCompanyName?: boolean
     now?: number
+    showSalary?: boolean
 }
 
-export function JobItemRow({
-    job,
-    index,
-    currentPage,
-    pageSize,
-    hideCompanyName = false,
-    now,
-}: JobItemRowProps) {
+export function JobItemRow({ job, index, currentPage, pageSize, hideCompanyName = false, now, showSalary = true }: JobItemRowProps) {
     const uniqueKey = `${job.ats_id || job.id || 'unknown'}-${(currentPage - 1) * pageSize + index}`
     const formattedDate = now ? formatJobDate(job, new Date(now)) : formatJobDate(job)
     const salary = formatSalary(job)
@@ -81,7 +75,7 @@ export function JobItemRow({
             </div>
 
             <div className='flex shrink-0 items-center gap-2'>
-                {salary && <span className='hidden text-[12.5px] font-medium text-[var(--emerald)] sm:inline'>{salary}</span>}
+                {showSalary && salary && <span className='hidden text-[12.5px] font-medium text-[var(--emerald)] sm:inline'>{salary}</span>}
                 {formattedDate && (
                     <span
                         className={clsx(

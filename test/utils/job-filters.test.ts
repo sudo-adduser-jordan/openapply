@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isRemoteJob, matchesExperienceLevel, matchesLocationFilter } from '@/utils/job-filters'
+import { filterJobs, isRemoteJob, matchesExperienceLevel, matchesLocationFilter } from '@/utils/job-filters'
 import { EMPTY_FILTERS, countActiveFilters } from '@/components/FilterDialog'
 import type { JobMarker } from '@/types'
 
@@ -113,6 +113,48 @@ describe('countActiveFilters', () => {
     })
 })
 
+describe('filterJobs', () => {
+    const jobs: JobMarker[] = [
+        {
+            ...baseJob,
+            title: 'Senior Engineer',
+            company: 'Acme',
+            location: 'United States',
+            posted_at: '2026-12-24T12:00:00Z',
+            salary_min: 150000,
+            salary_max: 180000,
+        },
+        {
+            ...baseJob,
+            title: 'Designer',
+            company: 'Globex',
+            location: 'Germany',
+            posted_at: '2026-11-01T12:00:00Z',
+            salary_summary: '$90,000-$110,000',
+        },
+    ]
+    const now = Date.parse('2026-12-25T12:00:00Z')
+
+    it('uses structured salary fields when salary_summary is missing', () => {
+        const matches = filterJobs(jobs, { ...EMPTY_FILTERS, minSalary: 100000 }, { now })
+        expect(matches.map((job) => job.company)).toEqual(['Acme'])
+    })
+
+    it('applies the posted-within filter against the supplied clock', () => {
+        const matches = filterJobs(jobs, { ...EMPTY_FILTERS, postedWithin: 7 }, { now })
+        expect(matches.map((job) => job.company)).toEqual(['Acme'])
+    })
+
+    it('applies watchlist filtering to the preview and result set', () => {
+        const matches = filterJobs(jobs, { ...EMPTY_FILTERS, watchlistOnly: true }, { now, savedCompanyNames: ['Globex'] })
+        expect(matches.map((job) => job.company)).toEqual(['Globex'])
+    })
+
+    it('supports @company search syntax with fuzzy company matching', () => {
+        const matches = filterJobs(jobs, { ...EMPTY_FILTERS, searchText: '@company:Acme' }, { now })
+        expect(matches.map((job) => job.company)).toEqual(['Acme'])
+    })
+})
 
 describe('matchesLocationFilter', () => {
     it('matches US locations with state suffixes and country codes', () => {

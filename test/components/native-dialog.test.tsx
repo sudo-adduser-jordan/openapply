@@ -35,6 +35,8 @@ describe('native dialogs', () => {
                 current={EMPTY_FILTERS}
                 sortBy='recent'
                 onSortChange={vi.fn()}
+                showSalary={false}
+                onShowSalaryChange={vi.fn()}
             />,
         )
         const dialog = screen.getByRole('dialog', { name: 'Filter jobs' })
@@ -53,6 +55,8 @@ describe('native dialogs', () => {
                 current={EMPTY_FILTERS}
                 sortBy='recent'
                 onSortChange={vi.fn()}
+                showSalary={false}
+                onShowSalaryChange={vi.fn()}
             />,
         )
         expect(dialog).not.toHaveAttribute('open')

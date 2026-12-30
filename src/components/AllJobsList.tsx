@@ -1,9 +1,16 @@
 'use client'
 
 import { useState, useMemo, useEffect, useTransition, useRef, useCallback } from 'react'
-import { useQueryState, parseAsInteger, parseAsString, parseAsBoolean, parseAsArrayOf } from '@/lib/query-state'
-import { getSalaryValue } from '@/utils/format'
-import { fuzzyMatch } from '@/utils/fuzzy-match'
+import {
+    useQueryState,
+    useQueryStateBatch,
+    queryUpdate,
+    parseAsInteger,
+    parseAsString,
+    parseAsBoolean,
+    parseAsArrayOf,
+    type QueryUpdate,
+} from '@/lib/query-state'
 import { SearchField } from './SearchField'
 import { FilterDialog, type FilterState } from './FilterDialog'
 import { FilterChips } from './FilterChips'
@@ -12,11 +19,12 @@ import { JobItemRow } from './JobItemRow'
 import { useSavedCompanies } from '@/hooks/use-saved-companies'
 import type { JobMarker } from '@/types'
 import { ExperienceLevel } from '@/types'
-import { isRemoteJob, matchesLocationFilter } from '@/utils/job-filters'
-import { matchesExperienceLevel } from '@/utils/job-filters'
+import { countActiveFilters, filterJobs, parseSearchText } from '@/utils/job-filters'
+import { getJobSalaryValue } from '@/utils/format'
 import { EmptyStateNoResults } from './EmptyStateNoResults'
 import { useSyncedSearchParam } from '@/hooks/use-synced-search-param'
 import { FilterIcon } from './icons'
+import { useShowSalary } from '@/hooks/use-show-salary'
 
 type Job = JobMarker
 
@@ -70,6 +78,11 @@ const chipColors: Record<string, { color: string; bg: string; text: string }> = 
         bg: 'bg-[color-mix(in_oklab,var(--c-amber)_15%,transparent)]',
         text: 'text-[var(--c-amber)]',
     },
+    age: {
+        color: 'var(--c-blue)',
+        bg: 'bg-[color-mix(in_oklab,var(--c-blue)_15%,transparent)]',
+        text: 'text-[var(--c-blue)]',
+    },
 }
 
 interface AllJobsListProps {
@@ -80,10 +93,6 @@ interface AllJobsListProps {
 
 interface JobWithTimestamp extends Job {
     _dateTimestamp: number | null
-}
-
-function normalizeForSearch(str: string): string {
-    return str.trim().toLowerCase()
 }
 
 function normalizeForCompare(str: string): string {
@@ -102,49 +111,6 @@ function getExperienceValue(experience: string | null | undefined): number {
     return numberMatch ? parseInt(numberMatch[0], 10) : Infinity
 }
 
-interface ParsedSearch {
-    age: number | null
-    company: string | null
-    location: string | null
-    generalSearch: string
-}
-
-function parseSearchText(searchText: string): ParsedSearch {
-    if (!searchText?.trim()) {
-        return { age: null, company: null, location: null, generalSearch: '' }
-    }
-
-    let remainingText = searchText
-    let age: number | null = null
-    let company: string | null = null
-    let location: string | null = null
-
-    const ageMatch = remainingText.match(/@age:(\d+)/i)
-    if (ageMatch) {
-        age = parseInt(ageMatch[1], 10)
-        remainingText = remainingText.replace(/@age:\d+/gi, '').trim()
-    }
-
-    const companyMatch = remainingText.match(/@company:([^@]+?)(?=\s*@|\s*$)/i)
-    if (companyMatch) {
-        company = companyMatch[1].trim()
-        remainingText = remainingText.replace(/@company:[^@]+?(?=\s*@|\s*$)/gi, '').trim()
-    }
-
-    const locationMatch = remainingText.match(/@location:([^@]+?)(?=\s*@|\s*$)/i)
-    if (locationMatch) {
-        location = locationMatch[1].trim()
-        remainingText = remainingText.replace(/@location:[^@]+?(?=\s*@|\s*$)/gi, '').trim()
-    }
-
-    return {
-        age,
-        company: company || null,
-        location: location || null,
-        generalSearch: remainingText,
-    }
-}
-
 export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: AllJobsListProps) {
     const [ageFilter, setAgeFilter] = useQueryState('age', AGE_FILTER_PARSER)
     const [localSearchText, setLocalSearchText, debouncedSearchText] = useSyncedSearchParam('search')
@@ -152,6 +118,8 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
     const [isPending, startTransition] = useTransition()
     const [now] = useState<number>(() => nowProp ?? Date.now())
     const [filterOpen, setFilterOpen] = useState(false)
+    const [showSalary, setShowSalary] = useShowSalary()
+    const applyQueryUpdates = useQueryStateBatch()
     const [companies, setCompanies] = useQueryState('companies', COMPANIES_PARSER)
     const [excludeCompanies, setExcludeCompanies] = useQueryState('exclude', EXCLUDE_COMPANIES_PARSER)
     const [remoteOnly, setRemoteOnly] = useQueryState('remote', REMOTE_ONLY_PARSER)
@@ -187,29 +155,29 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
             const text = localSearchText
             const parsed = parseSearchText(text)
             let newSearch = text
+            const updates: QueryUpdate[] = []
 
-            if (parsed.company) {
-                setCompanies((prev: string[]) => (prev.includes(parsed.company!) ? prev : [...prev, parsed.company!]))
+            if (parsed.company && !companies.includes(parsed.company)) {
+                updates.push(queryUpdate('companies', COMPANIES_PARSER, [...companies, parsed.company]))
                 newSearch = newSearch.replace(/@company:[^@]+?(?=\s*@|\s*$)/gi, '').trim()
             }
 
-            if (parsed.location) {
-                setLocations((prev: string[]) => (prev.includes(parsed.location!) ? prev : [...prev, parsed.location!]))
+            if (parsed.location && !locations.includes(parsed.location)) {
+                updates.push(queryUpdate('locations', LOCATIONS_PARSER, [...locations, parsed.location]))
                 newSearch = newSearch.replace(/@location:[^@]+?(?=\s*@|\s*$)/gi, '').trim()
             }
 
             if (parsed.age !== null) {
-                startTransition(() => {
-                    setAgeFilter(parsed.age)
-                })
+                updates.push(queryUpdate('age', AGE_FILTER_PARSER, parsed.age))
                 newSearch = newSearch.replace(/@age:\d+/gi, '').trim()
             }
 
+            if (updates.length > 0) applyQueryUpdates(updates)
             if (newSearch !== text) {
                 setLocalSearchText(newSearch)
             }
         },
-        [localSearchText, setCompanies, setLocations, setAgeFilter, setLocalSearchText, startTransition],
+        [localSearchText, companies, locations, applyQueryUpdates, setLocalSearchText],
     )
 
     const hasJobs = jobs.length > 0
@@ -230,79 +198,25 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
         })
     }, [jobs])
 
-    const parsedSearch = useMemo(() => parseSearchText(debouncedSearchText || ''), [debouncedSearchText])
+    const parsedSearchAge = useMemo(() => parseSearchText(debouncedSearchText || '').age, [debouncedSearchText])
     useEffect(() => {
-        if (parsedSearch.age !== null && parsedSearch.age !== ageFilter) {
+        if (parsedSearchAge !== null && parsedSearchAge !== ageFilter) {
             startTransition(() => {
-                setAgeFilter(parsedSearch.age)
+                setAgeFilter(parsedSearchAge)
             })
         }
-    }, [parsedSearch.age, ageFilter, setAgeFilter])
+    }, [parsedSearchAge, ageFilter, setAgeFilter])
 
     const processedJobs = useMemo(() => {
-        let filtered: JobWithTimestamp[] = jobsWithTimestamps
-        const effectiveAge = parsedSearch.age !== null ? parsedSearch.age : ageFilter
-
-        if (effectiveAge !== null && now) {
-            const cutoff = now - effectiveAge * 24 * 60 * 60 * 1000
-            filtered = filtered.filter((job) => {
-                const timestamp = job._dateTimestamp
-                if (timestamp === null) return false
-                return timestamp >= cutoff && timestamp <= now
-            })
-        }
-
-        if (parsedSearch.company) {
-            filtered = filtered.filter((job) => fuzzyMatch(job.company, parsedSearch.company!, 0.95))
-        }
-
-        if (parsedSearch.location) {
-            const locationLower = normalizeForSearch(parsedSearch.location)
-            filtered = filtered.filter((job) => normalizeForSearch(job.location).includes(locationLower))
-        }
-
-        if (parsedSearch.generalSearch?.trim()) {
-            const generalSearchLower = normalizeForSearch(parsedSearch.generalSearch)
-            const searchTerms = generalSearchLower.split(/\s+/).filter((term) => term.length > 0)
-
-            filtered = filtered.filter((job) => {
-                const titleLower = normalizeForSearch(job.title)
-                const locationLower = normalizeForSearch(job.location)
-
-                return searchTerms.every((term) => {
-                    if (titleLower.includes(term) || locationLower.includes(term)) {
-                        return true
-                    }
-                    return fuzzyMatch(job.company, term, 0.75)
-                })
-            })
-        }
-
-        if (extra.companies.length > 0) {
-            filtered = filtered.filter((job) => extra.companies.includes(job.company))
-        }
-        if (extra.excludeCompanies.length > 0) {
-            filtered = filtered.filter((job) => !extra.excludeCompanies.includes(job.company))
-        }
-        if (extra.locations.length > 0) {
-            filtered = filtered.filter((job) =>
-                extra.locations.some((location) => matchesLocationFilter(job, location)),
-            )
-        }
-        if (extra.remoteOnly) {
-            filtered = filtered.filter((job) => isRemoteJob(job))
-        }
-        if (extra.minSalary != null) {
-            filtered = filtered.filter((job) => getSalaryValue(job.salary_summary) >= extra.minSalary!)
-        }
-        if (extra.experience) {
-            filtered = filtered.filter((job) => matchesExperienceLevel(job, extra.experience!))
-        }
-
-        if (extra.watchlistOnly && savedCompanyNames.length > 0) {
-            filtered = filtered.filter((job) => savedCompanyNames.includes(job.company))
-        }
-
+        const filtered = filterJobs(
+            jobsWithTimestamps,
+            {
+                ...extra,
+                searchText: debouncedSearchText,
+                postedWithin: ageFilter ?? null,
+            },
+            { now, savedCompanyNames },
+        )
         const sorted = [...filtered]
         switch (sortBy) {
             case 'location':
@@ -330,8 +244,8 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
                 break
             case 'salary':
                 sorted.sort((a, b) => {
-                    const salaryA = getSalaryValue(a.salary_summary)
-                    const salaryB = getSalaryValue(b.salary_summary)
+                    const salaryA = getJobSalaryValue(a)
+                    const salaryB = getJobSalaryValue(b)
                     return salaryB - salaryA // Higher salary first
                 })
                 break
@@ -342,7 +256,7 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
         }
 
         return sorted
-    }, [jobsWithTimestamps, parsedSearch, sortBy, ageFilter, extra, savedCompanyNames, now])
+    }, [jobsWithTimestamps, debouncedSearchText, sortBy, ageFilter, extra, savedCompanyNames, now])
 
     // Pagination — slice the filtered/sorted set (no nested scroll container).
     const [page, setPage] = useQueryState('page', PAGE_PARSER)
@@ -447,6 +361,15 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
             })
         }
 
+        if (ageFilter != null) {
+            chips.push({
+                key: 'age',
+                label: `Posted ${ageFilter === 1 ? '24h' : `${ageFilter} days`}`,
+                ...chipColors.age,
+                onRemove: () => setAgeFilter(null),
+            })
+        }
+
         if (extra.minSalary != null) {
             const label = extra.minSalary === 1 ? 'Has salary' : `$${Math.round(extra.minSalary / 1000)}k+`
             chips.push({
@@ -476,31 +399,33 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
         }
 
         return chips
-    }, [extra, setCompanies, setExcludeCompanies, setLocations, setRemoteOnly, setMinSalary, setExperience, setWatchlistOnly])
+    }, [
+        extra,
+        ageFilter,
+        setAgeFilter,
+        setCompanies,
+        setExcludeCompanies,
+        setLocations,
+        setRemoteOnly,
+        setMinSalary,
+        setExperience,
+        setWatchlistOnly,
+    ])
 
-    const extraActiveCount =
-        extra.companies.length +
-        extra.excludeCompanies.length +
-        extra.locations.length +
-        (extra.remoteOnly ? 1 : 0) +
-        (extra.minSalary != null ? 1 : 0) +
-        (extra.experience ? 1 : 0) +
-        (extra.watchlistOnly ? 1 : 0)
+    const appliedActiveCount = countActiveFilters(currentFilters)
 
     const handleApplyFilters = (f: FilterState) => {
-        setCompanies(f.companies)
-        setExcludeCompanies(f.excludeCompanies)
-        setLocations(f.locations)
-        setRemoteOnly(f.remoteOnly)
-        setMinSalary(f.minSalary)
-        setExperience(f.experience ?? null)
-        setWatchlistOnly(f.watchlistOnly)
+        applyQueryUpdates([
+            queryUpdate('companies', COMPANIES_PARSER, f.companies),
+            queryUpdate('exclude', EXCLUDE_COMPANIES_PARSER, f.excludeCompanies),
+            queryUpdate('locations', LOCATIONS_PARSER, f.locations),
+            queryUpdate('remote', REMOTE_ONLY_PARSER, f.remoteOnly),
+            queryUpdate('minSalary', MIN_SALARY_PARSER, f.minSalary),
+            queryUpdate('exp', EXPERIENCE_PARSER, f.experience ?? null),
+            queryUpdate('watchlist', WATCHLIST_ONLY_PARSER, f.watchlistOnly),
+            queryUpdate('age', AGE_FILTER_PARSER, f.postedWithin),
+        ])
         if (f.searchText !== localSearchText) setLocalSearchText(f.searchText)
-        if (f.postedWithin !== ageFilter) {
-            startTransition(() => {
-                setAgeFilter(f.postedWithin)
-            })
-        }
     }
 
     return (
@@ -525,9 +450,9 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
                         className='inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md border-2 border-dotted border-[var(--line-strong)] bg-[var(--paper-3)] px-4 text-sm font-medium text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-50'
                     >
                         <FilterIcon className='size-4' aria-hidden />
-                        {extraActiveCount > 0 && (
+                        {appliedActiveCount > 0 && (
                             <span className='rounded-md bg-[var(--violet-tint)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--violet-deep)]'>
-                                {extraActiveCount}
+                                {appliedActiveCount}
                             </span>
                         )}
                     </button>
@@ -565,6 +490,7 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
                             pageSize={PAGE_SIZE}
                             hideCompanyName={hideCompanyName}
                             now={now}
+                            showSalary={showSalary}
                         />
                     ))
                 )}
@@ -580,6 +506,10 @@ export function AllJobsList({ jobs, hideCompanyName = false, now: nowProp }: All
                 onApplyFilters={handleApplyFilters}
                 sortBy={sortBy}
                 onSortChange={handleSortChange}
+                showSalary={showSalary}
+                onShowSalaryChange={setShowSalary}
+                now={now}
+                savedCompanyNames={savedCompanyNames}
             />
         </div>
     )

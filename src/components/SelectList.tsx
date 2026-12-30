@@ -46,8 +46,10 @@ export function SelectList({
     const chip = (v: string, mode: 'inc' | 'exc') => (
         <button
             key={`${mode}-${v}`}
+            type='button'
             onClick={() => onCycle(v)}
             title={mode === 'inc' ? 'Including — click to exclude' : 'Excluding — click to clear'}
+            aria-label={`${v}, ${mode === 'inc' ? 'included' : 'excluded'}`}
             className={clsx(
                 'inline-flex min-h-6 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium',
                 uppercase && 'uppercase',
@@ -110,8 +112,10 @@ export function SelectList({
                             return (
                                 <button
                                     key={item}
+                                    type='button'
                                     onClick={() => onCycle(item)}
                                     title={isIncluded ? 'Click to exclude' : isExcluded ? 'Click to clear' : 'Click to include'}
+                                    aria-label={`${item}, ${isIncluded ? 'included' : isExcluded ? 'excluded' : 'not selected'}`}
                                     className={clsx(
                                         'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors',
                                         uppercase && 'uppercase',

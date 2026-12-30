@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useMemo, useEffect, useId, useRef } from 'react'
-import { useQueryState } from '@/lib/query-state'
+import { useQueryState, useQueryStateBatch, queryUpdate, parseAsString } from '@/lib/query-state'
 import clsx from 'clsx'
 import { fuzzyMatch } from '@/utils/fuzzy-match'
 import type { CompanyWithMetadata } from '@/types'
@@ -10,9 +10,11 @@ import { SearchField } from './SearchField'
 import { FilterChips } from './FilterChips'
 import { EmptyStateNoResults } from './EmptyStateNoResults'
 import { useSyncedSearchParam } from '@/hooks/use-synced-search-param'
+import { useModalDialog } from '@/hooks/use-modal-dialog'
 import { XIcon, FilterIcon } from './icons'
 
 const INITIAL_LIMIT = 100
+const DAY_MS = 24 * 60 * 60 * 1000
 
 const chipColors: Record<string, { color: string; bg: string; text: string }> = {
     remote: {
@@ -47,6 +49,77 @@ const chipColors: Record<string, { color: string; bg: string; text: string }> = 
     },
 }
 
+interface CompanyFilterCriteria {
+    search: string
+    loc: string
+    dept: string
+    team: string
+    remote: boolean
+    salary: boolean
+    fresh: string
+}
+
+const EMPTY_COMPANY_FILTERS: CompanyFilterCriteria = {
+    search: '',
+    loc: '',
+    dept: '',
+    team: '',
+    remote: false,
+    salary: false,
+    fresh: '',
+}
+
+const POSTED_OPTIONS: { label: string; value: string }[] = [
+    { label: 'Any time', value: '' },
+    { label: '24h', value: '1' },
+    { label: '7 days', value: '7' },
+    { label: '30 days', value: '30' },
+]
+
+function filterCompanies(companies: CompanyWithMetadata[], filters: CompanyFilterCriteria, now: number): CompanyWithMetadata[] {
+    const predicates: ((company: CompanyWithMetadata) => boolean)[] = []
+    const search = filters.search.trim().toLowerCase()
+
+    if (search) predicates.push((company) => fuzzyMatch(company.name, search, 0.75))
+    if (filters.remote) predicates.push((company) => company.hasRemoteJobs)
+    if (filters.salary) predicates.push((company) => company.hasSalary)
+    const freshDays = Number(filters.fresh)
+    if (filters.fresh && Number.isFinite(freshDays) && freshDays > 0) {
+        const cutoff = now - freshDays * DAY_MS
+        predicates.push((company) => {
+            if (!company.latestPostedAt) return false
+            const postedAt = new Date(company.latestPostedAt).getTime()
+            return Number.isFinite(postedAt) && postedAt >= cutoff
+        })
+    }
+    if (filters.loc.trim()) {
+        const loc = filters.loc.trim().toLowerCase()
+        predicates.push((company) => company.locations.some((location) => location.toLowerCase().includes(loc)))
+    }
+    if (filters.dept.trim()) {
+        const dept = filters.dept.trim().toLowerCase()
+        predicates.push((company) => company.departments.some((department) => department.toLowerCase().includes(dept)))
+    }
+    if (filters.team.trim()) {
+        const team = filters.team.trim().toLowerCase()
+        predicates.push((company) => company.teams.some((entry) => entry.toLowerCase().includes(team)))
+    }
+
+    return predicates.length > 0 ? companies.filter((company) => predicates.every((predicate) => predicate(company))) : companies
+}
+
+function countCompanyFilters(filters: CompanyFilterCriteria): number {
+    return (
+        (filters.search.trim() ? 1 : 0) +
+        (filters.remote ? 1 : 0) +
+        (filters.salary ? 1 : 0) +
+        (filters.fresh ? 1 : 0) +
+        (filters.loc.trim() ? 1 : 0) +
+        (filters.dept.trim() ? 1 : 0) +
+        (filters.team.trim() ? 1 : 0)
+    )
+}
+
 interface CompaniesListProps {
     companies: CompanyWithMetadata[]
 }
@@ -73,7 +146,7 @@ function PillInput({
                 value={value}
                 onChange={(e) => onChange(e.target.value)}
                 placeholder={placeholder}
-                className='h-7 w-24 rounded-md border border-dotted border-[var(--line-strong)] bg-[var(--paper-3)] px-2.5 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-mute)] transition-colors focus:border-[var(--brand)] focus:outline-none'
+                className='h-7 w-full rounded-md border border-dotted border-[var(--line-strong)] bg-[var(--paper-3)] px-2.5 pr-7 text-[12px] text-[var(--ink)] placeholder:text-[var(--ink-mute)] transition-colors focus:border-[var(--brand)] focus:outline-none'
             />
             {value && (
                 <button
@@ -95,49 +168,23 @@ const pill = (active: boolean) =>
         active ? 'bg-[var(--violet-tint)] text-[var(--violet-deep)]' : 'bg-[var(--paper-3)] text-[var(--ink-soft)] hover:text-[var(--ink)]',
     )
 
-function FilterModal({ open, onClose, children }: { open: boolean; onClose: () => void; children: React.ReactNode }) {
-    const dialogRef = useRef<HTMLDialogElement>(null)
+const labelCls = 'block text-[11px] font-medium uppercase tracking-wide text-[var(--ink-mute)] mb-2'
+
+function FilterModal({
+    open,
+    onClose,
+    activeCount,
+    footer,
+    children,
+}: {
+    open: boolean
+    onClose: () => void
+    activeCount: number
+    footer: React.ReactNode
+    children: React.ReactNode
+}) {
+    const dialogRef = useModalDialog(open)
     const titleId = useId()
-
-    useEffect(() => {
-        const dialog = dialogRef.current
-        if (!dialog) return
-        if (open) {
-            if (!dialog.open) dialog.showModal()
-        } else if (dialog.open) {
-            dialog.close()
-        }
-    }, [open])
-
-    useEffect(() => {
-        if (!open) return
-        const dialog = dialogRef.current
-        if (!dialog) return
-        dialog.setAttribute('closedby', 'any')
-        if (typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype) return
-        const isOutside = (event: PointerEvent) => {
-            const rect = dialog.getBoundingClientRect()
-            return (
-                event.clientX < rect.left ||
-                event.clientX > rect.right ||
-                event.clientY < rect.top ||
-                event.clientY > rect.bottom
-            )
-        }
-        let pressedOutside = false
-        const handlePointerDown = (event: PointerEvent) => {
-            pressedOutside = isOutside(event)
-        }
-        const handlePointerUp = (event: PointerEvent) => {
-            if (pressedOutside && isOutside(event)) dialog.close()
-        }
-        dialog.addEventListener('pointerdown', handlePointerDown)
-        dialog.addEventListener('pointerup', handlePointerUp)
-        return () => {
-            dialog.removeEventListener('pointerdown', handlePointerDown)
-            dialog.removeEventListener('pointerup', handlePointerUp)
-        }
-    }, [open])
 
     return (
         <dialog
@@ -147,86 +194,91 @@ function FilterModal({ open, onClose, children }: { open: boolean; onClose: () =
             onClose={() => {
                 if (open) onClose()
             }}
-            className='app-dialog max-h-[calc(100dvh-6rem)] w-[calc(100%-2.5rem)] max-w-sm overflow-y-auto rounded-xl border-0 bg-[var(--bg)] p-6 text-[var(--ink)] shadow-xl'
+            className='app-dialog max-h-[86vh] w-[calc(100%-2.5rem)] max-w-[460px] border-0 bg-[var(--paper-2)] p-0 text-[var(--ink)] shadow-[0_24px_64px_rgba(0,0,0,0.6)]'
         >
-            <div className='sticky top-0 z-10 -mx-1 mb-4 flex items-center justify-between bg-[var(--bg)] px-1 py-1'>
-                <h1 id={titleId} className='m-0 text-base font-semibold text-[var(--ink)]'>
-                    Filters
-                </h1>
+            <div className='flex items-center justify-between px-5 py-4'>
+                <div className='flex items-center gap-2'>
+                    <h2 id={titleId} className='lab-header m-0 text-[16px] font-normal tracking-tight'>
+                        Filters
+                    </h2>
+                    {activeCount > 0 && (
+                        <span className='rounded-md bg-[var(--violet-tint)] px-2 py-0.5 text-[11px] font-medium text-[var(--violet-deep)]'>
+                            {activeCount} active
+                        </span>
+                    )}
+                </div>
                 <button
                     type='button'
                     onClick={onClose}
                     aria-label='Close'
-                    className='grid size-7 place-items-center rounded-full text-[var(--ink-mute)] transition-colors hover:bg-[var(--paper-3)] hover:text-[var(--ink)]'
+                    className='grid size-7 place-items-center rounded-md text-[var(--ink-mute)] transition-colors hover:bg-[var(--paper-3)] hover:text-[var(--ink)]'
                 >
-                    <XIcon width={16} height={16} />
+                    <XIcon className='size-4' />
                 </button>
             </div>
-            <div className='space-y-5'>{children}</div>
+            <div className='min-h-0 flex-1 space-y-5 overflow-y-auto p-5'>{children}</div>
+            <div className='flex items-center justify-between gap-4 px-5 py-4'>{footer}</div>
         </dialog>
     )
 }
 
 export function CompaniesList({ companies }: CompaniesListProps) {
-    const [localSearchText, setLocalSearchText, debouncedSearchText, , setUrlSearchText] = useSyncedSearchParam('search')
-    const [localLoc, setLocalLoc, debouncedLoc, urlLoc, setUrlLoc] = useSyncedSearchParam('loc', 'United States')
-    const [localDept, setLocalDept, debouncedDept, urlDept, setUrlDept] = useSyncedSearchParam('dept')
-    const [localTeam, setLocalTeam, debouncedTeam, urlTeam, setUrlTeam] = useSyncedSearchParam('team')
+    const [localSearchText, setLocalSearchText, debouncedSearchText] = useSyncedSearchParam('search')
+    const [loc, setLoc] = useQueryState('loc')
+    const [dept, setDept] = useQueryState('dept')
+    const [team, setTeam] = useQueryState('team')
 
     // Pill filters
-    const [remote, setRemote] = useQueryState('remote', { defaultValue: '', clearOnDefault: true })
-    const [salary, setSalary] = useQueryState('salary', { defaultValue: '', clearOnDefault: true })
-    const [fresh, setFresh] = useQueryState('fresh', { defaultValue: '', clearOnDefault: true })
+    const [remote, setRemote] = useQueryState('remote', {
+        defaultValue: '',
+        clearOnDefault: true,
+    })
+    const [salary, setSalary] = useQueryState('salary', {
+        defaultValue: '',
+        clearOnDefault: true,
+    })
+    const [fresh, setFresh] = useQueryState('fresh', {
+        defaultValue: '',
+        clearOnDefault: true,
+    })
 
+    const applyQueryUpdates = useQueryStateBatch()
     const [showFilterModal, setShowFilterModal] = useState(false)
     const [visibleCount, setVisibleCount] = useState(INITIAL_LIMIT)
+    const [now] = useState(() => Date.now())
+    const [draftFilters, setDraftFilters] = useState<CompanyFilterCriteria>(EMPTY_COMPANY_FILTERS)
 
-    const [freshCutoff, setFreshCutoff] = useState(0)
-
-    const handleFreshClick = (days: number) => {
-        const next = fresh === String(days) ? '' : String(days)
-        setFresh(next)
-        setFreshCutoff(next ? Date.now() - days * 86400000 : 0)
-    }
-
-    const hasActiveFilters = !!(remote || salary || fresh || debouncedLoc || debouncedDept || debouncedTeam)
-
-    const someFilterActive = !!(debouncedSearchText?.trim() || hasActiveFilters)
-
-    const filteredCompanies = useMemo(() => {
-        const filters: ((c: CompanyWithMetadata) => boolean)[] = []
-
-        if (debouncedSearchText?.trim()) {
-            const q = debouncedSearchText.toLowerCase()
-            filters.push((c) => fuzzyMatch(c.name, q, 0.75))
+    const defaultLocSet = useRef(false)
+    useEffect(() => {
+        if (!defaultLocSet.current && !loc) {
+            defaultLocSet.current = true
+            setLoc('United States')
         }
-        if (remote) filters.push((c) => c.hasRemoteJobs)
-        if (salary) filters.push((c) => c.hasSalary)
-        if (freshCutoff > 0) {
-            filters.push((c) => {
-                if (!c.latestPostedAt) return false
-                return new Date(c.latestPostedAt).getTime() >= freshCutoff
-            })
-        }
-        if (debouncedLoc?.trim()) {
-            const q = debouncedLoc.toLowerCase()
-            filters.push((c) => c.locations.some((l) => l.toLowerCase().includes(q)))
-        }
-        if (debouncedDept?.trim()) {
-            const q = debouncedDept.toLowerCase()
-            filters.push((c) => c.departments.some((d) => d.toLowerCase().includes(q)))
-        }
-        if (debouncedTeam?.trim()) {
-            const q = debouncedTeam.toLowerCase()
-            filters.push((c) => c.teams.some((t) => t.toLowerCase().includes(q)))
-        }
+    }, [loc, setLoc])
 
-        return filters.length > 0 ? companies.filter((c) => filters.every((fn) => fn(c))) : companies
-    }, [companies, debouncedSearchText, remote, salary, freshCutoff, debouncedLoc, debouncedDept, debouncedTeam])
+    const appliedFilters = useMemo<CompanyFilterCriteria>(
+        () => ({
+            search: debouncedSearchText,
+            loc,
+            dept,
+            team,
+            remote: !!remote,
+            salary: !!salary,
+            fresh,
+        }),
+        [debouncedSearchText, loc, dept, team, remote, salary, fresh],
+    )
+    const appliedActiveCount = countCompanyFilters({
+        ...appliedFilters,
+        search: localSearchText,
+    })
+    const draftActiveCount = countCompanyFilters(draftFilters)
 
-    const displayCompanies = someFilterActive ? filteredCompanies : filteredCompanies.slice(0, visibleCount)
+    const filteredCompanies = useMemo(() => filterCompanies(companies, appliedFilters, now), [companies, appliedFilters, now])
 
-    const hasMore = !someFilterActive && visibleCount < filteredCompanies.length
+    const displayCompanies = filteredCompanies.slice(0, visibleCount)
+    const hasMore = visibleCount < filteredCompanies.length
+    const someFilterActive = appliedActiveCount > 0
 
     const activeFilterChips = useMemo(() => {
         const chips: {
@@ -247,62 +299,71 @@ export function CompaniesList({ companies }: CompaniesListProps) {
         if (salary)
             chips.push({
                 key: 'salary',
-                label: 'Salary',
+                label: 'Has salary',
                 ...chipColors.salary,
                 onRemove: () => setSalary(''),
             })
         if (fresh) {
-            const label = fresh === '1' ? '24h' : fresh === '7' ? 'New' : '30d'
-            chips.push({ key: 'fresh', label, ...chipColors.fresh, onRemove: () => setFresh('') })
+            const label =
+                fresh === '1' ? 'Posted 24h' : fresh === '7' ? 'Posted 7 days' : fresh === '30' ? 'Posted 30 days' : `Posted ${fresh}d`
+            chips.push({
+                key: 'fresh',
+                label,
+                ...chipColors.fresh,
+                onRemove: () => setFresh(''),
+            })
         }
-        if (urlLoc)
+        if (loc)
             chips.push({
                 key: 'loc',
-                label: urlLoc,
+                label: loc,
                 ...chipColors.loc,
-                onRemove: () => {
-                    setLocalLoc('')
-                    setUrlLoc(null)
-                },
+                onRemove: () => setLoc(null),
             })
-        if (urlDept)
+        if (dept)
             chips.push({
                 key: 'dept',
-                label: urlDept,
+                label: dept,
                 ...chipColors.dept,
-                onRemove: () => {
-                    setLocalDept('')
-                    setUrlDept(null)
-                },
+                onRemove: () => setDept(null),
             })
-        if (urlTeam)
+        if (team)
             chips.push({
                 key: 'team',
-                label: urlTeam,
+                label: team,
                 ...chipColors.team,
-                onRemove: () => {
-                    setLocalTeam('')
-                    setUrlTeam(null)
-                },
+                onRemove: () => setTeam(null),
             })
         return chips
-    }, [
-        remote,
-        salary,
-        fresh,
-        urlLoc,
-        urlDept,
-        urlTeam,
-        setLocalLoc,
-        setUrlLoc,
-        setLocalDept,
-        setUrlDept,
-        setLocalTeam,
-        setUrlTeam,
-        setRemote,
-        setSalary,
-        setFresh,
-    ])
+    }, [remote, salary, fresh, loc, dept, team, setRemote, setSalary, setFresh, setLoc, setDept, setTeam])
+
+    const openFilters = () => {
+        setDraftFilters({
+            search: localSearchText,
+            loc,
+            dept,
+            team,
+            remote: !!remote,
+            salary: !!salary,
+            fresh,
+        })
+        setShowFilterModal(true)
+    }
+
+    const applyDraftFilters = () => {
+        applyQueryUpdates([
+            queryUpdate('loc', parseAsString, draftFilters.loc.trim() || null),
+            queryUpdate('dept', parseAsString, draftFilters.dept.trim() || null),
+            queryUpdate('team', parseAsString, draftFilters.team.trim() || null),
+            queryUpdate('remote', parseAsString, draftFilters.remote ? '1' : null),
+            queryUpdate('salary', parseAsString, draftFilters.salary ? '1' : null),
+            queryUpdate('fresh', parseAsString, draftFilters.fresh || null),
+        ])
+        setLocalSearchText(draftFilters.search)
+        setShowFilterModal(false)
+    }
+
+    const draftMatchCount = useMemo(() => filterCompanies(companies, draftFilters, now).length, [companies, draftFilters, now])
 
     return (
         <div className='space-y-4'>
@@ -317,27 +378,31 @@ export function CompaniesList({ companies }: CompaniesListProps) {
                 <button
                     type='button'
                     aria-label='Filter companies'
-                    onClick={() => setShowFilterModal(true)}
+                    onClick={openFilters}
                     className='inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-md border-2 border-dotted border-[var(--line-strong)] bg-[var(--paper-3)] px-4 text-sm font-medium text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]'
                 >
-                    <FilterIcon className='size-4' />
+                    <FilterIcon className='size-4' aria-hidden />
+                    {appliedActiveCount > 0 && (
+                        <span className='rounded-md bg-[var(--violet-tint)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--violet-deep)]'>
+                            {appliedActiveCount}
+                        </span>
+                    )}
                 </button>
             </div>
 
             <FilterChips chips={activeFilterChips} />
 
             {/* Results info */}
-            {(someFilterActive || (!someFilterActive && filteredCompanies.length > INITIAL_LIMIT)) && filteredCompanies.length > 0 && (
+            {(hasMore || someFilterActive) && filteredCompanies.length > 0 && (
                 <div className='text-[13px] text-[var(--ink-mute)]'>
-                    {someFilterActive ? (
+                    {hasMore ? (
                         <span>
-                            {filteredCompanies.length.toLocaleString()} compan
-                            {filteredCompanies.length === 1 ? 'y' : 'ies'}
+                            Showing {displayCompanies.length.toLocaleString()} of {filteredCompanies.length.toLocaleString()} companies
                         </span>
                     ) : (
                         <span>
-                            Showing {Math.min(visibleCount, filteredCompanies.length).toLocaleString()} of{' '}
-                            {filteredCompanies.length.toLocaleString()} companies
+                            {filteredCompanies.length.toLocaleString()} compan
+                            {filteredCompanies.length === 1 ? 'y' : 'ies'}
                         </span>
                     )}
                 </div>
@@ -345,7 +410,7 @@ export function CompaniesList({ companies }: CompaniesListProps) {
 
             {/* Companies grid */}
             {displayCompanies.length === 0 ? (
-                <EmptyStateNoResults title='No companies found' subtitle='Try adjusting your search' />
+                <EmptyStateNoResults title='No companies found' subtitle='Try adjusting your search or filters' />
             ) : (
                 <div className='overflow-hidden'>
                     <div className='-mb-px -mr-px grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'>
@@ -357,6 +422,7 @@ export function CompaniesList({ companies }: CompaniesListProps) {
                     {hasMore && (
                         <div className='flex justify-center py-6'>
                             <button
+                                type='button'
                                 onClick={() => setVisibleCount(filteredCompanies.length)}
                                 className='cursor-pointer rounded-md border border-dotted border-[var(--line-strong)] px-5 py-2 text-[13px] font-medium text-[var(--ink-soft)] transition-colors hover:border-[var(--ink-soft)] hover:text-[var(--ink)]'
                             >
@@ -368,104 +434,136 @@ export function CompaniesList({ companies }: CompaniesListProps) {
             )}
 
             {/* Filter modal */}
-            <FilterModal open={showFilterModal} onClose={() => setShowFilterModal(false)}>
-                <SearchField
-                    value={localSearchText}
-                    onChange={setLocalSearchText}
-                    placeholder='Search companies…'
-                    ariaLabel='Search companies'
-                />
+            <FilterModal
+                open={showFilterModal}
+                onClose={() => setShowFilterModal(false)}
+                activeCount={draftActiveCount}
+                footer={
+                    <>
+                        <button
+                            type='button'
+                            onClick={() => setDraftFilters(EMPTY_COMPANY_FILTERS)}
+                            disabled={draftActiveCount === 0}
+                            className='text-[13px] text-[var(--ink-mute)] transition-colors hover:text-[var(--ink)] disabled:cursor-not-allowed disabled:opacity-40'
+                        >
+                            Reset all
+                        </button>
+                        <div className='flex items-center gap-2'>
+                            <button
+                                type='button'
+                                onClick={() => setShowFilterModal(false)}
+                                className='min-h-6 rounded-md bg-[var(--paper-3)] px-4 py-1.5 text-[13px] font-medium text-[var(--ink-soft)] transition-colors hover:text-[var(--ink)]'
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type='button'
+                                onClick={applyDraftFilters}
+                                className='min-h-6 rounded-md bg-[var(--violet-solid)] px-4 py-1.5 text-[13px] font-medium text-white transition-colors hover:bg-[var(--violet-solid-hover)]'
+                            >
+                                Show {draftMatchCount.toLocaleString()} {draftMatchCount === 1 ? 'company' : 'companies'}
+                            </button>
+                        </div>
+                    </>
+                }
+            >
+                <div>
+                    <label htmlFor='companies-filter-search' className={labelCls}>
+                        Search by keyword
+                    </label>
+                    <SearchField
+                        id='companies-filter-search'
+                        value={draftFilters.search}
+                        onChange={(search) => setDraftFilters((f) => ({ ...f, search }))}
+                        placeholder='Search companies…'
+                        ariaLabel='Search companies'
+                    />
+                </div>
 
-                <div className='space-y-3'>
-                    <div className='text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-mute)]'>Availability</div>
+                <div role='group' aria-labelledby='companies-filter-quick-label'>
+                    <span id='companies-filter-quick-label' className={labelCls}>
+                        Quick filters
+                    </span>
                     <div className='flex flex-wrap gap-2'>
-                        <button onClick={() => setRemote(remote ? '' : '1')} className={pill(!!remote)}>
+                        <button
+                            type='button'
+                            onClick={() => setDraftFilters((f) => ({ ...f, remote: !f.remote }))}
+                            className={pill(draftFilters.remote)}
+                            aria-pressed={draftFilters.remote}
+                        >
                             Remote
                         </button>
-                        <button onClick={() => setSalary(salary ? '' : '1')} className={pill(!!salary)}>
-                            Salary
-                        </button>
-                        <button onClick={() => handleFreshClick(7)} className={pill(fresh === '7')}>
-                            New
-                        </button>
-                        <button onClick={() => handleFreshClick(1)} className={pill(fresh === '1')}>
-                            24h
-                        </button>
-                        <button onClick={() => handleFreshClick(30)} className={pill(fresh === '30')}>
-                            30d
+                        <button
+                            type='button'
+                            onClick={() => setDraftFilters((f) => ({ ...f, salary: !f.salary }))}
+                            className={pill(draftFilters.salary)}
+                            aria-pressed={draftFilters.salary}
+                        >
+                            Has salary
                         </button>
                     </div>
                 </div>
 
+                <div role='group' aria-labelledby='companies-filter-posted-label'>
+                    <span id='companies-filter-posted-label' className={labelCls}>
+                        Posted within
+                    </span>
+                    <div className='flex flex-wrap gap-2'>
+                        {POSTED_OPTIONS.map((option) => (
+                            <button
+                                key={option.label}
+                                type='button'
+                                onClick={() => setDraftFilters((f) => ({ ...f, fresh: option.value }))}
+                                className={pill(draftFilters.fresh === option.value)}
+                                aria-pressed={draftFilters.fresh === option.value}
+                            >
+                                {option.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
                 <div className='space-y-3'>
-                    <div className='text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-mute)]'>Details</div>
+                    <span className={labelCls}>Details</span>
                     <div className='space-y-2'>
                         <div>
                             <label htmlFor='companies-filter-location' className='mb-1 block text-[12px] text-[var(--ink-soft)]'>
                                 Location
                             </label>
-                            <div className='max-w-xs'>
-                                <PillInput
-                                    id='companies-filter-location'
-                                    value={localLoc}
-                                    onChange={setLocalLoc}
-                                    placeholder='Location…'
-                                    ariaLabel='Location'
-                                />
-                            </div>
+                            <PillInput
+                                id='companies-filter-location'
+                                value={draftFilters.loc}
+                                onChange={(loc) => setDraftFilters((f) => ({ ...f, loc }))}
+                                placeholder='Location…'
+                                ariaLabel='Location'
+                            />
                         </div>
                         <div>
                             <label htmlFor='companies-filter-department' className='mb-1 block text-[12px] text-[var(--ink-soft)]'>
                                 Department
                             </label>
-                            <div className='max-w-xs'>
-                                <PillInput
-                                    id='companies-filter-department'
-                                    value={localDept}
-                                    onChange={setLocalDept}
-                                    placeholder='Dept…'
-                                    ariaLabel='Department'
-                                />
-                            </div>
+                            <PillInput
+                                id='companies-filter-department'
+                                value={draftFilters.dept}
+                                onChange={(dept) => setDraftFilters((f) => ({ ...f, dept }))}
+                                placeholder='Dept…'
+                                ariaLabel='Department'
+                            />
                         </div>
                         <div>
                             <label htmlFor='companies-filter-team' className='mb-1 block text-[12px] text-[var(--ink-soft)]'>
                                 Team
                             </label>
-                            <div className='max-w-xs'>
-                                <PillInput
-                                    id='companies-filter-team'
-                                    value={localTeam}
-                                    onChange={setLocalTeam}
-                                    placeholder='Team…'
-                                    ariaLabel='Team'
-                                />
-                            </div>
+                            <PillInput
+                                id='companies-filter-team'
+                                value={draftFilters.team}
+                                onChange={(team) => setDraftFilters((f) => ({ ...f, team }))}
+                                placeholder='Team…'
+                                ariaLabel='Team'
+                            />
                         </div>
                     </div>
                 </div>
-
-                {(hasActiveFilters || debouncedSearchText?.trim()) && (
-                    <button
-                        onClick={() => {
-                            setRemote('')
-                            setSalary('')
-                            setFresh('')
-                            setFreshCutoff(0)
-                            setLocalLoc('')
-                            setLocalDept('')
-                            setLocalTeam('')
-                            setLocalSearchText('')
-                            setUrlSearchText(null)
-                            setUrlLoc(null)
-                            setUrlDept(null)
-                            setUrlTeam(null)
-                        }}
-                        className='w-full rounded-md border border-dotted border-[var(--line-strong)] px-3 py-2 text-[12px] font-medium text-[var(--ink-mute)] transition-colors hover:border-[var(--ink-soft)] hover:text-[var(--ink)]'
-                    >
-                        Clear all filters
-                    </button>
-                )}
             </FilterModal>
         </div>
     )

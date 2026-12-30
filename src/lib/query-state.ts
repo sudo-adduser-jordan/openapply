@@ -90,6 +90,55 @@ function valuesEqual<T>(a: T, b: T): boolean {
     return a === b
 }
 
+function writeQueryValue<T>(params: URLSearchParams, key: string, parser: QueryParser<T>, clearOnDefault: boolean, resolved: T) {
+    if (resolved === null || resolved === undefined) {
+        params.delete(key)
+        return
+    }
+    const serialized = parser.serialize(resolved)
+    const defaultValueSerialized = parser.serialize(parser.defaultValue)
+    if (serialized === null || (clearOnDefault && (valuesEqual(resolved, parser.defaultValue) || serialized === defaultValueSerialized))) {
+        params.delete(key)
+    } else {
+        params.set(key, serialized)
+    }
+}
+
+export interface QueryUpdate {
+    apply(params: URLSearchParams): void
+}
+
+export function queryUpdate<T>(
+    key: string,
+    parser: QueryParser<T>,
+    value: T | null,
+    options: { clearOnDefault?: boolean } = {},
+): QueryUpdate {
+    const clearOnDefault = options.clearOnDefault ?? true
+    return {
+        apply(params) {
+            writeQueryValue(params, key, parser, clearOnDefault, value as T)
+        },
+    }
+}
+
+export function useQueryStateBatch(): (updates: QueryUpdate[]) => void {
+    const [, setSearchParams] = useSearchParams()
+    return useCallback(
+        (updates) => {
+            setSearchParams(
+                (previousParams) => {
+                    const params = new URLSearchParams(previousParams)
+                    for (const update of updates) update.apply(params)
+                    return params
+                },
+                { replace: true },
+            )
+        },
+        [setSearchParams],
+    )
+}
+
 export function useQueryState(key: string): [string, SetQueryState<string>]
 export function useQueryState(key: string, options: StringQueryOptions): [string, SetQueryState<string>]
 export function useQueryState<T>(key: string, parser: QueryParser<T>): [T, SetQueryState<T>]
@@ -118,20 +167,7 @@ export function useQueryState<T>(
                     const params = new URLSearchParams(previousParams)
                     const current = parser.parse(params.get(key))
                     const resolved = typeof next === 'function' ? (next as (previous: T | string) => T | string)(current) : next
-                    if (resolved === null || resolved === undefined) {
-                        params.delete(key)
-                        return params
-                    }
-                    const serialized = parser.serialize(resolved)
-                    const defaultValueSerialized = parser.serialize(parser.defaultValue)
-                    if (
-                        serialized === null ||
-                        (clearOnDefault && (valuesEqual(resolved, parser.defaultValue) || serialized === defaultValueSerialized))
-                    ) {
-                        params.delete(key)
-                    } else {
-                        params.set(key, serialized)
-                    }
+                    writeQueryValue(params, key, parser, clearOnDefault, resolved)
                     return params
                 },
                 { replace: true },

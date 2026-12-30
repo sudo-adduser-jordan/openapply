@@ -295,6 +295,17 @@ export function generateCompanySlug(companyName: string): string {
     return slugify(companyName)
 }
 
+export function getJobSalaryValue(job: Pick<JobMarker, 'salary_summary' | 'salary_min' | 'salary_max'>): number {
+    const summaryValue = getSalaryValue(job.salary_summary)
+    if (summaryValue > 0) return summaryValue
+
+    const min = job.salary_min ?? 0
+    if (min > 0) return min
+    const max = job.salary_max ?? 0
+    if (max > 0) return max
+    return -1
+}
+
 export function getSalaryValue(salarySummary: string | null | undefined): number {
     if (!salarySummary) return -1
 

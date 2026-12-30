@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatSalaryString, formatSalary, formatExperience } from '@/utils/format'
+import { formatSalaryString, formatSalary, formatExperience, getJobSalaryValue } from '@/utils/format'
 import type { JobMarker } from '@/types'
 
 describe('formatSalaryString', () => {
@@ -86,6 +86,32 @@ describe('formatSalary', () => {
             salary_summary: '$200,000-$300,000',
         }
         expect(formatSalary(job)).toBe('$200K - $300K')
+    })
+})
+
+describe('getJobSalaryValue', () => {
+    const baseJob: JobMarker = {
+        url: '',
+        title: '',
+        location: '',
+        company: '',
+        ats_id: '',
+        id: '',
+        lat: 0,
+        lon: 0,
+    }
+
+    it('parses salary_summary first', () => {
+        expect(getJobSalaryValue({ ...baseJob, salary_summary: '$200,000-$300,000' })).toBe(200000)
+    })
+
+    it('falls back to salary_min and salary_max', () => {
+        expect(getJobSalaryValue({ ...baseJob, salary_min: 150000, salary_max: 190000 })).toBe(150000)
+        expect(getJobSalaryValue({ ...baseJob, salary_max: 190000 })).toBe(190000)
+    })
+
+    it('returns -1 when no numeric salary exists', () => {
+        expect(getJobSalaryValue(baseJob)).toBe(-1)
     })
 })
 
