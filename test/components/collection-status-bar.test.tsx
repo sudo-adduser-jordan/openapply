@@ -96,6 +96,8 @@ describe('CollectionStatusBar', () => {
         const allGroup = await screen.findByRole('group', { name: 'Collection All companies' })
         const watchlistGroup = screen.getByRole('group', { name: 'Collection Watchlist: 1000' })
         expect(within(allGroup).getByText('Collecting jobs…')).toBeInTheDocument()
+        expect(within(allGroup).queryByRole('button', { name: 'Cancel All companies' })).not.toBeInTheDocument()
+        expect(within(watchlistGroup).queryByRole('button', { name: 'Cancel Watchlist: 1000' })).not.toBeInTheDocument()
         expect(within(allGroup).getByText(/1 \/ 4 companies/)).toBeInTheDocument()
         expect(within(watchlistGroup).getByText(/2 \/ 4 companies/)).toBeInTheDocument()
         expect(
@@ -131,11 +133,13 @@ describe('CollectionStatusBar', () => {
         expect(
             await within(watchlistGroup).findByRole('button', { name: 'Resume Watchlist: 1000' }),
         ).toBeInTheDocument()
+        expect(within(watchlistGroup).getByRole('button', { name: 'Cancel Watchlist: 1000' })).toBeInTheDocument()
         expect(within(watchlistGroup).getByText('Collection paused')).toBeInTheDocument()
         expect(
             screen.getByRole('progressbar', { name: 'Collection progress: Watchlist: 1000' }),
         ).toHaveAttribute('aria-valuetext', '50% paused')
         expect(within(allGroup).getByRole('button', { name: 'Pause All companies' })).toBeInTheDocument()
+        expect(within(allGroup).queryByRole('button', { name: 'Cancel All companies' })).not.toBeInTheDocument()
 
         fireEvent.click(within(watchlistGroup).getByRole('button', { name: 'Resume Watchlist: 1000' }))
         await waitFor(() => {
@@ -153,11 +157,43 @@ describe('CollectionStatusBar', () => {
             })
         })
         expect(await within(watchlistGroup).findByText(/3 \/ 4 companies/)).toBeInTheDocument()
+        expect(within(watchlistGroup).queryByRole('button', { name: 'Cancel Watchlist: 1000' })).not.toBeInTheDocument()
+    })
 
+    it('shows Cancel only while paused and cancels the paused collection', async () => {
+        vi.mocked(getOpenatsCollections).mockResolvedValue({
+            revision: 1,
+            active: [
+                {
+                    id: 3,
+                    key: 'all',
+                    kind: 'all',
+                    targets: [],
+                    label: 'All companies',
+                    paused: true,
+                    progress: {
+                        processed: 1,
+                        total: 4,
+                        jobs_collected: 2,
+                        jobs_persisted: 1,
+                        failures: 0,
+                        done: false,
+                        paused: true,
+                        job_id: 3,
+                    },
+                },
+            ],
+            queued: [],
+            last_finished: null,
+        })
         vi.mocked(cancelOpenatsCollection).mockResolvedValue(true)
-        fireEvent.click(within(watchlistGroup).getByRole('button', { name: 'Cancel Watchlist: 1000' }))
+        render(<CollectionStatusBar />)
+
+        const group = await screen.findByRole('group', { name: 'Collection All companies' })
+        const cancel = within(group).getByRole('button', { name: 'Cancel All companies' })
+        fireEvent.click(cancel)
         await waitFor(() => {
-            expect(cancelOpenatsCollection).toHaveBeenCalledWith(2)
+            expect(cancelOpenatsCollection).toHaveBeenCalledWith(3)
         })
     })
 

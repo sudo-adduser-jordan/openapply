@@ -107,7 +107,7 @@ export function CollectionStatusBar() {
             className='-mx-6 -mb-3.5 mt-3 border-t-2 border-dotted border-[color:var(--line-strong)] px-6 py-2'
             aria-label='Collection status'
         >
-            <div className='grid grid-cols-1 items-center gap-x-2 gap-y-1.5 text-[11px] text-[var(--ink-mute)] sm:grid-cols-[repeat(6,max-content)_minmax(0,1fr)]'>
+            <div className='grid grid-cols-1 items-center gap-x-2 gap-y-1.5 text-[11px] text-[var(--ink-mute)] sm:grid-cols-[repeat(5,max-content)_minmax(0,1fr)]'>
                 {items.map((item) => {
                     const current = item.progress
                     const total = current.total ?? 0
@@ -143,24 +143,28 @@ export function CollectionStatusBar() {
                                 <span aria-hidden='true' className='hidden sm:inline'>
                                     ·
                                 </span>
-                                <button
-                                    type='button'
-                                    disabled={busy}
-                                    onClick={() => togglePause(item)}
-                                    aria-label={`${paused ? 'Resume' : 'Pause'} ${item.label}`}
-                                    className='shrink-0 whitespace-nowrap rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50 sm:w-full sm:min-w-[3.25rem]'
-                                >
-                                    {paused ? 'Resume' : 'Pause'}
-                                </button>
-                                <button
-                                    type='button'
-                                    disabled={busy}
-                                    onClick={() => cancelItem(item)}
-                                    aria-label={`Cancel ${item.label}`}
-                                    className='shrink-0 whitespace-nowrap rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50 sm:w-full sm:min-w-[3.25rem]'
-                                >
-                                    Cancel
-                                </button>
+                                <div className='flex shrink-0 items-center gap-1.5'>
+                                    <button
+                                        type='button'
+                                        disabled={busy}
+                                        onClick={() => togglePause(item)}
+                                        aria-label={`${paused ? 'Resume' : 'Pause'} ${item.label}`}
+                                        className='shrink-0 whitespace-nowrap rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50 sm:min-w-[3.25rem]'
+                                    >
+                                        {paused ? 'Resume' : 'Pause'}
+                                    </button>
+                                    {paused && (
+                                        <button
+                                            type='button'
+                                            disabled={busy}
+                                            onClick={() => cancelItem(item)}
+                                            aria-label={`Cancel ${item.label}`}
+                                            className='shrink-0 whitespace-nowrap rounded border border-[var(--line-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-soft)] disabled:opacity-50 sm:min-w-[3.25rem]'
+                                        >
+                                            Cancel
+                                        </button>
+                                    )}
+                                </div>
                             </div>
                             <div className='flex flex-wrap items-center justify-between gap-x-2 sm:contents'>
                                 <span aria-hidden='true' className='hidden sm:inline'>
